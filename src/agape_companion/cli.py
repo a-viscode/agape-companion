@@ -534,6 +534,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    def add_root(target: argparse.ArgumentParser) -> None:
+        target.add_argument(
+            "--root",
+            default=str(Path.home() / ".agape-companion"),
+            help="install data directory (default: ~/.agape-companion)",
+        )
+
     def add_vault_dir(target: argparse.ArgumentParser) -> None:
         target.add_argument(
             "--vault-dir",
@@ -542,16 +549,14 @@ def build_parser() -> argparse.ArgumentParser:
         )
 
     init = sub.add_parser("init", help="create a fresh vault at ROOT/vault (or --vault-dir)")
-    init.add_argument("--root", required=True, help="install data directory")
+    add_root(init)
     init.add_argument("--template", default=None, help="optional vault template directory")
     add_vault_dir(init)
 
     setup = sub.add_parser(
         "setup", help="create or verify the vault + data layout and print JSON next steps"
     )
-    setup.add_argument(
-        "--root", required=True, help="install data directory (memory.sqlite3, budget.sqlite3)"
-    )
+    add_root(setup)
     add_vault_dir(setup)
     setup.add_argument(
         "--model",
@@ -572,9 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser(
         "doctor", help="check Python, vault, data dir, Ollama and model; print JSON"
     )
-    doctor.add_argument(
-        "--root", required=True, help="install data directory (memory.sqlite3, budget.sqlite3)"
-    )
+    add_root(doctor)
     add_vault_dir(doctor)
     doctor.add_argument(
         "--model",
@@ -588,21 +591,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     remember = sub.add_parser("remember", help="persist one conversation turn")
-    remember.add_argument("--root", required=True)
+    add_root(remember)
     add_vault_dir(remember)
     remember.add_argument("--session", required=True)
     remember.add_argument("--role", required=True)
     remember.add_argument("--text", required=True)
 
     recall = sub.add_parser("recall", help="keyword-recall turns and indexed notes")
-    recall.add_argument("--root", required=True)
+    add_root(recall)
     add_vault_dir(recall)
     recall.add_argument("--query", required=True)
     recall.add_argument("--limit", type=int, default=10)
     recall.add_argument("--token-budget", type=int, default=800)
 
     chat = sub.add_parser("chat", help="route and answer one user message")
-    chat.add_argument("--root", required=True)
+    add_root(chat)
     add_vault_dir(chat)
     chat.add_argument("--session", default="default")
     chat.add_argument("--text", required=True)
@@ -623,7 +626,7 @@ def build_parser() -> argparse.ArgumentParser:
     weekly = sub.add_parser(
         "weekly-review", help="run the weekly-review runbook with the local provider"
     )
-    weekly.add_argument("--root", required=True)
+    add_root(weekly)
     add_vault_dir(weekly)
     weekly.add_argument("--notes-file", required=True)
     weekly.add_argument("--today", default=None, help="optional YYYY-MM-DD plan date")

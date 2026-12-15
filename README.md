@@ -42,13 +42,24 @@ Requires Python 3.11 or newer. Ollama is needed for local replies.
 
 ```text
 python -m pip install .
+agape setup
 ollama pull gemma4:e4b
+agape doctor
+agape remember --session demo --role user --text "My priority is to rest on Sunday."
+agape recall --query "rest Sunday"
+agape chat --session demo --text "Hello there"
+agape weekly-review --notes-file notes.txt
+```
+
+No `--root` is needed: every CLI command defaults to the same data root as the DSH plugin,
+`~/.agape-companion` (`%USERPROFILE%\.agape-companion` on Windows), with the vault at
+`~/.agape-companion/vault`. `agape setup --pull-model` runs `ollama pull gemma4:e4b` for you.
+
+Optional custom layout (data and vault inside a project, relative to your shell):
+
+```text
 agape setup --root ./agape-data --vault-dir ./agape-vault
-agape doctor --root ./agape-data --vault-dir ./agape-vault
 agape remember --root ./agape-data --vault-dir ./agape-vault --session demo --role user --text "My priority is to rest on Sunday."
-agape recall --root ./agape-data --vault-dir ./agape-vault --query "rest Sunday"
-agape chat --root ./agape-data --vault-dir ./agape-vault --session demo --text "Hello there"
-agape weekly-review --root ./agape-data --vault-dir ./agape-vault --notes-file notes.txt
 ```
 
 From a checkout without installing, put `src` on `PYTHONPATH` (PowerShell:
@@ -60,7 +71,10 @@ From a checkout without installing, put `src` on `PYTHONPATH` (PowerShell:
 - `agape doctor` is read-only. It prints JSON checks for Python, vault, anchor, data root, Ollama
   `/api/tags`, model presence, and whether `DEEPSEEK_API_KEY` is set (never the key). Exit code `0`
   means the local stack is ready; no model call is made.
-- Without `--vault-dir`, the vault defaults to `<root>/vault`.
+- `--root` is optional on every subcommand and defaults to `~/.agape-companion`; without
+  `--vault-dir`, the vault defaults to `<root>/vault`. For DSH plugin config, pass `root` and
+  `vaultDir` as **absolute paths** when overriding them (they resolve against the DSH working
+  directory), or leave them unset for the same portable defaults.
 - Hardware measured for `gemma4:e4b` (~5 GB class) on an RTX 4060 Laptop 8 GB: **11–15 s warm**,
   **211–272 s cold load**. Other hardware varies; cold load is why the default local timeout is
   420 s. Details and config keys are in [docs/SETUP.md](docs/SETUP.md).

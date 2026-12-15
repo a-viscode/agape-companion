@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import unittest
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
@@ -561,6 +563,112 @@ class HelpTests(unittest.TestCase):
         self.assertIn("usage: agape", completed.stdout)
         self.assertIn("setup", completed.stdout)
         self.assertIn("doctor", completed.stdout)
+
+
+class DefaultRootTests(unittest.TestCase):
+    MINIMAL_ARGS = {
+        "init": [],
+        "setup": [],
+        "doctor": [],
+        "remember": ["--session", "demo", "--role", "user", "--text", "hello"],
+        "recall": ["--query", "rest"],
+        "chat": ["--text", "hello"],
+        "weekly-review": ["--notes-file", "notes.txt"],
+    }
+
+    def test_root_is_optional_on_every_subcommand(self) -> None:
+        parser = build_parser()
+        expected = str(Path.home() / ".agape-companion")
+        for command, extra in self.MINIMAL_ARGS.items():
+            with self.subTest(command=command):
+                args = parser.parse_args([command, *extra])
+                self.assertEqual(args.root, expected)
+                self.assertIsNone(args.vault_dir)
+
+    def test_every_subcommand_help_names_home_default(self) -> None:
+        parser = build_parser()
+        for command in self.MINIMAL_ARGS:
+            with self.subTest(command=command):
+                buffer = io.StringIO()
+                with contextlib.redirect_stdout(buffer), self.assertRaises(
+                    SystemExit
+                ) as caught:
+                    parser.parse_args([command, "--help"])
+                self.assertEqual(caught.exception.code, 0)
+                flattened = " ".join(buffer.getvalue().split())
+                self.assertIn("default: ~/.agape-companion", flattened)
+
+    def test_main_without_root_targets_home_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            fake_home.mkdir()
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch("agape_companion.cli.Path.home", return_value=fake_home):
+                code = main(["setup"], env={}, stdout=out, stderr=err)
+            self.assertEqual(code, 0, err.getvalue())
+            payload = json.loads(out.getvalue())
+            expected_root = fake_home / ".agape-companion"
+            self.assertEqual(payload["root"], str(expected_root.resolve()))
+            self.assertEqual(
+                payload["vault"], str((expected_root / "vault").resolve())
+            )
+            self.assertEqual(payload["vault_status"], "created")
+            self.assertTrue(
+                (expected_root / "vault" / "anchors" / "agape.md").is_file()
+            )
+            self.assertTrue((expected_root / "memory.sqlite3").is_file())
+
+    def test_default_root_flow_works_for_setup_doctor_remember_recall(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            fake_home.mkdir()
+            err = io.StringIO()
+            with mock.patch("agape_companion.cli.Path.home", return_value=fake_home):
+                setup_out = io.StringIO()
+                self.assertEqual(
+                    main(["setup"], env={}, stdout=setup_out, stderr=err), 0, err.getvalue()
+                )
+                doctor_out = io.StringIO()
+                code = main(
+                    ["doctor"],
+                    env={},
+                    stdout=doctor_out,
+                    stderr=err,
+                    ollama_opener=FakeOpener(TAGS),
+                )
+                self.assertEqual(code, 0, err.getvalue())
+                self.assertIs(json.loads(doctor_out.getvalue())["ready"], True)
+                remember_out = io.StringIO()
+                code = main(
+                    [
+                        "remember",
+                        "--session",
+                        "demo",
+                        "--role",
+                        "user",
+                        "--text",
+                        "My priority is to rest on Sunday.",
+                    ],
+                    env={},
+                    stdout=remember_out,
+                    stderr=err,
+                )
+                self.assertEqual(code, 0, err.getvalue())
+                self.assertEqual(json.loads(remember_out.getvalue())["session_id"], "demo")
+                recall_out = io.StringIO()
+                code = main(
+                    ["recall", "--query", "rest Sunday"],
+                    env={},
+                    stdout=recall_out,
+                    stderr=err,
+                )
+                self.assertEqual(code, 0, err.getvalue())
+            hits = json.loads(recall_out.getvalue())["hits"]
+            self.assertTrue(hits)
+            self.assertIn("rest on Sunday", hits[0]["text"])
+            self.assertTrue(
+                (fake_home / ".agape-companion" / "memory.sqlite3").is_file()
+            )
 
 
 if __name__ == "__main__":

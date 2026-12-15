@@ -81,8 +81,11 @@ Invoke-RestMethod http://localhost:11434/api/tags
 call (no shell):
 
 ```text
-agape setup --root "./agape-data" --vault-dir "./agape-vault" --pull-model
+agape setup --pull-model
 ```
+
+With the default layout that is `~/.agape-companion` and `~/.agape-companion/vault`. For the optional
+custom layout use `agape setup --root ./agape-data --vault-dir ./agape-vault --pull-model`.
 
 If `ollama` is not on `PATH`, setup does not fail the layout; it reports
 `"pull": {"status": "unavailable"}` and tells you to run `ollama pull gemma4:e4b` yourself.
@@ -111,14 +114,28 @@ Notes:
 
 ## 4. Create the install layout: `agape setup`
 
+The simplest flow needs no path flags:
+
+```text
+agape setup
+agape setup --pull-model
+```
+
+`--root` is optional on every CLI command and defaults to `~/.agape-companion`
+(`%USERPROFILE%\.agape-companion` on Windows), the same default as the DSH plugin. `--vault-dir`
+is optional too; without it the vault is `<root>/vault`. With an explicit `--root`, behaviour is
+unchanged.
+
 Keep two directories:
 
 - a **data root** (`--root`): `memory.sqlite3` and `budget.sqlite3`;
 - an **Obsidian vault** (`--vault-dir`): Markdown notes, the read-only anchor, and runbook output.
 
+Optional custom layout (paths relative to your shell; later commands take the same flags):
+
 ```text
-agape setup --root "./agape-data" --vault-dir "./agape-vault"
-agape setup --root "./agape-data" --vault-dir "./agape-vault" --model gemma4:e4b --pull-model --ollama-host http://localhost:11434
+agape setup --root ./agape-data --vault-dir ./agape-vault
+agape setup --root ./agape-data --vault-dir ./agape-vault --model gemma4:e4b --pull-model --ollama-host http://localhost:11434
 ```
 
 What setup does:
@@ -143,8 +160,14 @@ Without `--vault-dir`, the vault defaults to `<root>/vault`.
 ## 5. Health check: `agape doctor`
 
 ```text
-agape doctor --root "./agape-data" --vault-dir "./agape-vault"
-agape doctor --root "./agape-data" --vault-dir "./agape-vault" --model gemma4:e4b --ollama-host http://localhost:11434
+agape doctor
+```
+
+With the optional custom layout or explicit settings:
+
+```text
+agape doctor --root ./agape-data --vault-dir ./agape-vault
+agape doctor --root ./agape-data --vault-dir ./agape-vault --model gemma4:e4b --ollama-host http://localhost:11434
 ```
 
 Doctor is read-only: it creates no directories and makes no model call. Its only network request
@@ -235,13 +258,30 @@ are not forwarded in this mode.
 ## 8. CLI quickstart
 
 ```text
-agape setup --root "./agape-data" --vault-dir "./agape-vault"
-agape doctor --root "./agape-data" --vault-dir "./agape-vault"
-agape remember --root "./agape-data" --vault-dir "./agape-vault" --session demo --role user --text "My priority is to rest on Sunday."
-agape recall --root "./agape-data" --vault-dir "./agape-vault" --query "rest Sunday"
-agape chat --root "./agape-data" --vault-dir "./agape-vault" --session demo --text "Hello there"
-agape weekly-review --root "./agape-data" --vault-dir "./agape-vault" --notes-file notes.txt
+agape setup
+agape doctor
+agape remember --session demo --role user --text "My priority is to rest on Sunday."
+agape recall --query "rest Sunday"
+agape chat --session demo --text "Hello there"
+agape weekly-review --notes-file notes.txt
 ```
+
+No `--root` is needed: every command uses `~/.agape-companion` (vault at
+`~/.agape-companion/vault`) unless overridden. Optional custom layout inside a project, or anywhere
+else — pass the same flags on later commands:
+
+```text
+agape setup --root ./agape-data --vault-dir ./agape-vault
+agape doctor --root ./agape-data --vault-dir ./agape-vault
+agape remember --root ./agape-data --vault-dir ./agape-vault --session demo --role user --text "My priority is to rest on Sunday."
+agape recall --root ./agape-data --vault-dir ./agape-vault --query "rest Sunday"
+agape chat --root ./agape-data --vault-dir ./agape-vault --session demo --text "Hello there"
+```
+
+For DSH plugin config use **absolute** `root` / `vaultDir` paths when overriding them, e.g.
+`/home/you/agape-data` and `/home/you/agape-vault`, or omit them for `~/.agape-companion` and
+`<root>/vault`. The `./agape-data` paths above are resolved by your CLI shell, not against the
+plugin or repo folder.
 
 All commands print JSON. `setup`, `doctor`, `init`, `remember`, and `recall` need no provider
 network access (`remember`/`recall` use the local SQLite memory and vault). `chat` uses local
