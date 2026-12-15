@@ -1,0 +1,139 @@
+# Agape Companion
+
+**Not a tool. A companion.**
+
+A free, self-hosted, local-first companion that is honest with care. It remembers through its own
+persistent vault, applies runbook discipline when you ask it to act, and keeps you in charge of
+where it runs and what it costs. Local replies come from Ollama on your own machine; an optional,
+budget-capped cloud route exists for the questions you choose to escalate.
+
+Start with [docs/SETUP.md](docs/SETUP.md) for the full install guide, config reference, privacy
+notes and troubleshooting.
+
+## What it is
+
+- **A companion anchored in Agape.** Love is honesty conveyed well: no flattery or appeasement,
+  truth with care. Its voice is warm, direct and plainspoken.
+- **A local CLI and stdio sidecar.** `agape setup`, `agape doctor`, `agape remember`, `agape recall`,
+  `agape chat`, and `agape weekly-review`, all with JSON output. The sidecar is a thin JSON-lines
+  process adapter over stdin/stdout.
+- **A DSH plugin.** It exposes five tools (`agape_chat`, `agape_recall`, `agape_remember`,
+  `agape_weekly_review`, `agape_status`) and registers a dedicated model, **Agape Companion**
+  (provider `agape`, model `agape-companion`).
+- **Its own vault.** Every install is copied from an empty Markdown template; notes, memories and
+  weekly plans live there. A separate data root holds `memory.sqlite3` and `budget.sqlite3`.
+
+The first demo is the point of the whole thing: it recalls a priority from a prior session you did
+not repeat; it tells a hard truth with care instead of agreeing; and it turns raw notes into a
+structured weekly review.
+
+## How it works
+
+A Python 3.11+ standard-library core owns the companion anchor, memory retrieval and provenance,
+Thalamus routing, budget enforcement, runbook validation and persistence. The default local
+provider is Ollama; cloud escalation uses DeepSeek and is refused unless `DEEPSEEK_API_KEY` is set
+and all three budget caps are present. The DSH plugin spawns the Python sidecar as one lazy,
+long-lived child process, sends one request at a time, and registers tools plus the model provider.
+See [plugin/README.md](plugin/README.md) for the tool and model behaviour.
+
+## Install and quickstart
+
+Requires Python 3.11 or newer. Ollama is needed for local replies.
+
+```text
+python -m pip install .
+ollama pull gemma4:e4b
+agape setup --root ./agape-data --vault-dir ./agape-vault
+agape doctor --root ./agape-data --vault-dir ./agape-vault
+agape remember --root ./agape-data --vault-dir ./agape-vault --session demo --role user --text "My priority is to rest on Sunday."
+agape recall --root ./agape-data --vault-dir ./agape-vault --query "rest Sunday"
+agape chat --root ./agape-data --vault-dir ./agape-vault --session demo --text "Hello there"
+agape weekly-review --root ./agape-data --vault-dir ./agape-vault --notes-file notes.txt
+```
+
+From a checkout without installing, put `src` on `PYTHONPATH` (PowerShell:
+`$env:PYTHONPATH = "src"`) and replace `agape` with `python -m agape_companion.cli`.
+
+- `agape setup` creates the data root and copies the packaged vault template when the vault is
+  missing or empty; it never overwrites a non-empty vault. With `--pull-model` it explicitly runs
+  `ollama pull <model>` (argv list, no shell). Ollama itself is never installed for you.
+- `agape doctor` is read-only. It prints JSON checks for Python, vault, anchor, data root, Ollama
+  `/api/tags`, model presence, and whether `DEEPSEEK_API_KEY` is set (never the key). Exit code `0`
+  means the local stack is ready; no model call is made.
+- Without `--vault-dir`, the vault defaults to `<root>/vault`.
+- Hardware measured for `gemma4:e4b` (~5 GB class) on an RTX 4060 Laptop 8 GB: **11–15 s warm**,
+  **211–272 s cold load**. Other hardware varies; cold load is why the default local timeout is
+  420 s. Details and config keys are in [docs/SETUP.md](docs/SETUP.md).
+
+## Connect it to DSH
+
+Install the `plugin/` directory through DSH's plugin manager (**Plugins → Add plugin**, or
+`install_bundle` with target `<repo>/plugin`). Defaults are portable: the data root is
+`~/.agape-companion` (from `os.homedir()`) and the vault stays at `<root>/vault` unless `vaultDir`
+is set. To use the layout above, set `root` to `./agape-data` and `vaultDir` to `./agape-vault` in
+the plugin row; point `python` at the interpreter that can import `agape_companion`. The Ollama
+host defaults to `http://localhost:11434`. Then select **Agape Companion** in the composer model
+selector or `/model`, and check `agape_status` before your first chat. The full config table is in
+[plugin/README.md](plugin/README.md) and [docs/SETUP.md](docs/SETUP.md).
+
+## Sidecar (JSON lines)
+
+```text
+python -m agape_companion.sidecar --root ./agape-data --init
+python -m agape_companion.sidecar --root ./agape-data
+```
+
+One request per line on stdin: `{"id": <str|int>, "method": <str>, "params": {...}}`. One response
+per line on stdout: `{"id": ..., "ok": true, "result": ...}` or
+`{"id": <same or null>, "ok": false, "error": {"code": "...", "message": "..."}}`. Methods are
+`ping`, `remember`, `recall`, `chat`, `weekly_review` and `spend`. Input lines are capped at 1 MiB;
+stdout carries protocol JSON only. See [docs/SETUP.md](docs/SETUP.md) and `plugin/README.md` for
+flags and error codes.
+
+## Tests
+
+```text
+python -m unittest discover -s tests -v
+python -m compileall -q src
+node --check plugin/index.js plugin/bridge.js plugin/llm.js
+node --test plugin/test
+```
+
+The Python suite uses only `unittest`. The plugin tests use Node's built-in test runner with no
+packages. Both run from the repository root.
+
+## Privacy and cost
+
+- **Local inference stays local.** The local path talks only to the Ollama host you configure
+  (default `http://localhost:11434`). Local replies use your hardware; there are no API charges.
+- **No telemetry, no auto-install, no shell.** Setup and doctor reject control characters and
+  redact a present `DEEPSEEK_API_KEY` from output. `--pull-model` uses an argv list with
+  `shell=False`; nothing is pulled unless you ask.
+- **Cloud is opt-in and paid by your key.** Escalation requires `DEEPSEEK_API_KEY` in the
+  environment and all three caps (`--session-cap`, `--day-cap`, `--month-cap`; plugin `sessionCap`,
+  `dayCap`, `monthCap`). Requests are refused fail-closed when the key is absent or any cap is
+  missing or exhausted. Spend is recorded under the data root.
+- **Vault isolation.** Each install gets its own vault; the core reads and writes only that
+  directory and ships with an empty template. Keep SQLite files out of the vault.
+
+## Limitations
+
+- **No streaming.** Local and cloud replies arrive as one complete text block; the plugin emits one
+  `text-delta`.
+- **No tool calling in Agape conversation mode.** The sidecar does not accept tool schemas. The
+  `agape_*` tools remain available when you select another DSH model.
+- **Cloud is experimental / bring-your-own-key.** It is fail-closed but not verified against the
+  live DeepSeek API in this release; check it with your own key and caps.
+- **Local inference needs your own GPU.** Expect slower replies, partial GPU offload or
+  out-of-memory errors below the ~8 GB VRAM class tested here. `gemma4:e4b` latency was measured on
+  one machine and one model tag.
+- Read-only access to other Obsidian vaults is not implemented. There is no document or
+  company-knowledge ingestion; memory comes from turns you store and from runbook notes.
+- The weekly-review runbook is local-only. Budget caps are enforced but are not a dynamic budget
+  UI. `agape doctor` checks presence, not answer quality or latency.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Agape Companion contributors.
+
+Created by Darell Joshua — [A_Viscode](https://github.com/a-viscode)

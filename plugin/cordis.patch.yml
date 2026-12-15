@@ -1,0 +1,26 @@
+- insert:
+    - id: agape-companion
+      name: '@agape/companion'
+      config:
+        # Keep two directories: the data root holds memory.sqlite3 and
+        # budget.sqlite3; the vault is a Markdown folder of its own.
+        # `root` defaults to ~/.agape-companion and `vaultDir` defaults to
+        # <root>/vault. Uncomment to use explicit paths instead:
+        # root: './agape-data'
+        # vaultDir: './agape-vault'
+        python: python
+        host: 'http://localhost:11434'
+        model: 'gemma4:e4b'
+        cloudModel: 'deepseek-chat'
+        currency: CNY
+        timeoutMs: 450000
+        localTimeoutMs: 420000
+        init: false
+        # Omit vaultDir to keep the default layout (<root>/vault).
+        # Optional cloud escalation: DEEPSEEK_API_KEY in the DSH process env plus
+        # all three caps (set none, or all three — partial caps are rejected).
+        # sessionCap: 0.5
+        # dayCap: 2
+        # monthCap: 10
+        # baseUrl: 'https://api.deepseek.com'
+        # repoSrc: '/path/to/agape-companion/src'

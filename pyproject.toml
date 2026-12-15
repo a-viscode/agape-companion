@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agape-companion"
+version = "0.1.0"
+description = "A free, self-hosted companion agent."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+keywords = ["companion", "ollama", "local-first", "memory", "obsidian"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Text Processing :: Markup",
+]
+
+[project.scripts]
+agape = "agape_companion.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+agape_companion = [
+    "vault_template/**/*.md",
+    "vault_template/anchors/*.md",
+    "vault_template/runbooks/*.md",
+]
