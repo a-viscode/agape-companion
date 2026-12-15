@@ -5,9 +5,10 @@
         # Keep two directories: the data root holds memory.sqlite3 and
         # budget.sqlite3; the vault is a Markdown folder of its own.
         # `root` defaults to ~/.agape-companion and `vaultDir` defaults to
-        # <root>/vault. Uncomment to use explicit paths instead:
-        # root: './agape-data'
-        # vaultDir: './agape-vault'
+        # <root>/vault. If you override them in plugin config, use ABSOLUTE
+        # paths: path.resolve() runs against the DSH process cwd, not this repo.
+        # root: '/home/you/agape-data'      # Windows: 'C:\\Users\\you\\agape-data'
+        # vaultDir: '/home/you/agape-vault' # Windows: 'C:\\Users\\you\\agape-vault'
         python: python
         host: 'http://localhost:11434'
         model: 'gemma4:e4b'
@@ -23,4 +24,7 @@
         # dayCap: 2
         # monthCap: 10
         # baseUrl: 'https://api.deepseek.com'
-        # repoSrc: '/path/to/agape-companion/src'
+        # repoSrc defaults to <plugin>/../src (this repo's src when the plugin is
+        # linked/installed from here). If the plugin folder is copied elsewhere,
+        # set it to the absolute path of this repo's src folder:
+        # repoSrc: '/absolute/path/to/agape-companion/src'

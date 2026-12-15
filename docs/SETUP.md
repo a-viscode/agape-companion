@@ -200,25 +200,30 @@ Set these in the plugin row's config (see `plugin/cordis.patch.yml` for a comple
 
 | Key | What to set |
 |---|---|
-| `root` | Data root, e.g. `./agape-data` (must match the `--root` you passed to setup). |
-| `vaultDir` | Vault directory, e.g. `./agape-vault` (must match `--vault-dir`). Omit to use `<root>/vault`. |
-| `python` | Interpreter that can import `agape_companion` (the one you installed into, or one using `repoSrc`). |
+| `root` | Data root — **absolute path** when set, e.g. `/home/you/agape-data` or `C:\Users\you\agape-data` (must match the `--root` you passed to setup). Omit to use the default `~/.agape-companion`. |
+| `vaultDir` | Vault directory — **absolute path** when set, e.g. `/home/you/agape-vault` or `C:\Users\you\agape-vault` (must match `--vault-dir`). Omit to use `<root>/vault`. |
+| `python` | Interpreter that can run the package: the one you installed into with `pip install .`, or one that can import `agape_companion` through `repoSrc`. |
 | `host` | Ollama URL, default `http://localhost:11434`. |
 | `model` | Local model, default `gemma4:e4b`. Keep it identical to what you pulled and what `agape doctor` checks. |
 | `cloudModel` | DeepSeek model, default `deepseek-chat`. |
 | `sessionCap` / `dayCap` / `monthCap` | Cloud budget caps. Set all three or none; partial caps are a config error. |
 | `localTimeoutMs` / `timeoutMs` | Local and outer timeouts, defaults 420000 / 450000 ms. |
 | `init` | `true` passes `--init` to create a fresh vault; refuses a non-empty vault. One-shot — set it back to `false` afterwards. |
-| `repoSrc` | Directory prepended to `PYTHONPATH`; defaults to `<plugin>/../src`. |
+| `repoSrc` | Directory prepended to `PYTHONPATH`; defaults to `<plugin>/../src`, which is this repo's `src` when the plugin is linked/installed from this repo. If the plugin folder is copied elsewhere, set this to the absolute path of this repo's `src` folder. |
 
-Defaults are portable: `root` is `<your home directory>/.agape-companion` (computed from
-`os.homedir()`), and `vaultDir` is unset, which keeps the vault at `<root>/vault`. Override `root`
-and `vaultDir` when you want the data directory and vault somewhere else.
+Plugin `root` and `vaultDir` are resolved with `path.resolve()` against the DSH process's working
+directory, not the plugin or repo folder. Give both **absolute paths** when overriding them, or
+omit them for the portable defaults: `root` is `<your home directory>/.agape-companion` (computed
+from `os.homedir()`), and `vaultDir` is unset, which keeps the vault at `<root>/vault`. The
+relative `./agape-data` paths in the CLI examples above are resolved by your shell, so they are
+fine for CLI use.
 
-Either keep the repository layout (so the default `repoSrc` resolves to `src`), or `pip install .`
-into the interpreter named by `python`; an installed package is importable even when the default
-`repoSrc` directory does not exist. `agape setup` and `agape doctor` should both point at these
-exact paths before you start DSH.
+`repoSrc` defaults to `<plugin>/../src`; when the plugin is linked or installed from this repo that
+resolves to this repo's `src`, so no extra config is needed. If the plugin folder is copied
+elsewhere, set `repoSrc` to the absolute path of this repo's `src` folder, or `pip install .` into
+the interpreter named by `python` (an installed package is importable even when the default
+`repoSrc` directory does not exist). `python` must be an interpreter that can run the package.
+`agape setup` and `agape doctor` should both point at these exact paths before you start DSH.
 
 ### Using the model
 

@@ -70,10 +70,18 @@ From a checkout without installing, put `src` on `PYTHONPATH` (PowerShell:
 Install the `plugin/` directory through DSH's plugin manager (**Plugins → Add plugin**, or
 `install_bundle` with target `<repo>/plugin`). Defaults are portable: the data root is
 `~/.agape-companion` (from `os.homedir()`) and the vault stays at `<root>/vault` unless `vaultDir`
-is set. To use the layout above, set `root` to `./agape-data` and `vaultDir` to `./agape-vault` in
-the plugin row; point `python` at the interpreter that can import `agape_companion`. The Ollama
-host defaults to `http://localhost:11434`. Then select **Agape Companion** in the composer model
-selector or `/model`, and check `agape_status` before your first chat. The full config table is in
+is set.
+
+Plugin config `root` and `vaultDir` are resolved against the DSH process's working directory, not
+this repo, so give them **absolute paths** (for example `/home/you/agape-data` and
+`/home/you/agape-vault`, or on Windows `C:\Users\you\agape-data` and `C:\Users\you\agape-vault`),
+or leave them unset to use the portable defaults. `python` must be an interpreter that can run the
+package: the one you ran `pip install .` into, or one that can import `agape_companion` through
+`repoSrc`. `repoSrc` defaults to `<plugin>/../src`; when the plugin is linked or installed from
+this repo that resolves to this repo's `src`. If the plugin folder is copied elsewhere, set
+`repoSrc` to the absolute path of this repo's `src` folder. The Ollama host defaults to
+`http://localhost:11434`. Then select **Agape Companion** in the composer model selector or
+`/model`, and check `agape_status` before your first chat. The full config table is in
 [plugin/README.md](plugin/README.md) and [docs/SETUP.md](docs/SETUP.md).
 
 ## Sidecar (JSON lines)

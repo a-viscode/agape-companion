@@ -54,9 +54,9 @@ The plugin injects `llm` in addition to `tools` and registers provider **`agape`
 
 | Key | Default | Notes |
 |---|---|---|
-| `root` | `~/.agape-companion` (from `os.homedir()`) | Install data directory (`memory.sqlite3`, `budget.sqlite3`). `apply()` never creates it; sidecar `--init` does. Override `root` to keep data elsewhere. |
-| `vaultDir` | unset (`null`) | Optional separate Obsidian vault path (`--vault-dir`). Unset keeps `<root>/vault`. Override to keep the vault outside the data root. |
-| `python` | `python` | Executable name/path (no shell). |
+| `root` | `~/.agape-companion` (from `os.homedir()`) | Install data directory (`memory.sqlite3`, `budget.sqlite3`). `apply()` never creates it; sidecar `--init` does. When overriding, use an **absolute path** (e.g. `/home/you/agape-data` or `C:\Users\you\agape-data`): `root` is resolved with `path.resolve()` against the DSH process cwd, not the repo. |
+| `vaultDir` | unset (`null`) | Optional separate Obsidian vault path (`--vault-dir`). Unset keeps `<root>/vault`. When set, use an **absolute path** (e.g. `/home/you/agape-vault` or `C:\Users\you\agape-vault`) for the same reason. |
+| `python` | `python` | Executable name/path (no shell). Must be an interpreter that can run the package: the one installed with `pip install .`, or one that can import `agape_companion` through `repoSrc`. |
 | `host` | `http://localhost:11434` | Ollama URL passed to `--host`. |
 | `model` | `gemma4:e4b` | Local Ollama model (`--model`). |
 | `cloudModel` | `deepseek-chat` | DeepSeek model (`--cloud-model`). |
@@ -66,7 +66,11 @@ The plugin injects `llm` in addition to `tools` and registers provider **`agape`
 | `timeoutMs` | `450000` | Outer bridge timeout for `chat` / `weekly_review` (also upper bound for the others). Status uses at most 15 s; remember/recall at most 60 s. Keep it >= `localTimeoutMs`. |
 | `localTimeoutMs` | `420000` | Local Ollama timeout in ms (`--local-timeout` seconds). 420 s covers the measured ~273 s cold load of `gemma4:e4b`. |
 | `init` | `false` | Pass `--init` to create a fresh vault; refuses a non-empty vault (one-shot — set back to `false` after first run). |
-| `repoSrc` | `<plugin>/../src` | Python source dir on `PYTHONPATH`; relative values resolve from the plugin folder. |
+| `repoSrc` | `<plugin>/../src` | Python source dir on `PYTHONPATH`; relative values resolve from the plugin folder. The default resolves to this repo's `src` when the plugin is linked/installed from this repo. If the plugin folder is copied elsewhere, set `repoSrc` to the absolute path of this repo's `src` folder. |
+
+`root` and `vaultDir` are resolved with `path.resolve()` against the DSH process's working directory,
+not this repo: use absolute paths for both when overriding them, or leave them unset for the
+portable defaults above.
 
 Cloud escalation requires `DEEPSEEK_API_KEY` in the DSH process environment **and** all three caps; without
 them the sidecar still serves local routing and `/spend` reports `configured: false`.
