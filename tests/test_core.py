@@ -72,7 +72,14 @@ class CoreTestBase(unittest.TestCase):
         )
         self.clock = lambda: datetime(2026, 12, 15, 9, 0, tzinfo=timezone.utc)
 
-    def make(self, *, cloud: Any = "default", caps: bool = True, **kwargs: Any) -> Companion:
+    def make(
+        self,
+        *,
+        cloud: Any = "default",
+        caps: bool = True,
+        install: str = "install",
+        **kwargs: Any,
+    ) -> Companion:
         if cloud == "default":
             cloud = self.cloud
         extra: dict[str, Any] = {
@@ -83,7 +90,7 @@ class CoreTestBase(unittest.TestCase):
         if caps:
             extra.update(session_cap=1.0, day_cap=2.0, month_cap=5.0)
         extra.update(kwargs)
-        return Companion.init(self.root / "install", **extra)
+        return Companion.init(self.root / install, **extra)
 
     def anchor_bytes(self, companion: Companion) -> bytes:
         return (companion.vault.root / "anchors" / "agape.md").read_bytes()
@@ -509,6 +516,89 @@ class CompanionTests(CoreTestBase):
         self.assertFalse((companion.vault.root / "plans").exists())
         self.assertEqual(self.cloud.calls, [])
 
+    def test_config_read_only_vaults_resolve_dedupe_ignore_own_and_cloud_default_off(self) -> None:
+        external = self.root / "External_Vault"
+        own = self.root / "Own_Vault"
+        config = Config.for_install(
+            self.root / "config-install",
+            vault_dir=own,
+            read_only_vaults=[external, external, own],
+        )
+        self.assertEqual(config.read_only_vaults, (external.resolve(),))
+        self.assertIs(config.allow_external_memory_to_cloud, False)
+        self.assertFalse(external.exists())
+        self.assertFalse((self.root / "config-install").exists())
+        opted = Config.for_install(
+            self.root / "config-install",
+            vault_dir=own,
+            read_only_vaults=[external, external, own],
+            allow_external_memory_to_cloud=True,
+        )
+        self.assertEqual(opted.read_only_vaults, (external.resolve(),))
+        self.assertIs(opted.allow_external_memory_to_cloud, True)
+        with self.assertRaises(ValueError):
+            Config.for_install(self.root / "config-install", read_only_vaults=["   "])
+
+    def test_external_memory_is_local_by_default_and_excluded_from_cloud_prompt_and_reply(self) -> None:
+        external = self.root / "Personal_Vault"
+        (external / "notes").mkdir(parents=True)
+        (external / "notes" / "atlas.md").write_text(
+            "# Personal notes\n\n"
+            "External sentinel: the atlas lamp belongs to an external vault. Analyze notes carefully.\n",
+            encoding="utf-8",
+        )
+        companion = self.make(read_only_vaults=[external])
+        companion.remember("s1", "assistant", "external: recent turn marker in this session")
+        local_reply = companion.respond(
+            "What do I remember about the atlas lamp?", session_id="s1"
+        )
+        self.assertEqual(local_reply.route, "local")
+        local_system = self.local.calls[0][0]["content"]
+        self.assertIn("External sentinel: the atlas lamp", local_system)
+        self.assertIn("external:Personal_Vault/notes/atlas.md#L", local_system)
+        self.assertTrue(any(hit.source.startswith("external:") for hit in local_reply.memory))
+
+        cloud_reply = companion.respond(
+            "Please analyze what I noted about the atlas lamp.", session_id="s1"
+        )
+        self.assertEqual(cloud_reply.route, "cloud")
+        cloud_system = self.cloud.calls[0][0]["content"]
+        self.assertNotIn("External sentinel", cloud_system)
+        self.assertNotIn("external:Personal_Vault", cloud_system)
+        self.assertIn("external: recent turn marker in this session", cloud_system)
+        self.assertFalse(any(hit.source.startswith("external:") for hit in cloud_reply.memory))
+        self.assertIsNotNone(cloud_reply.reservation_id)
+        self.assertAlmostEqual(companion.budget.spend("s1").session, 0.02)
+        self.assertEqual(companion.vault.root, companion.config.vault_dir)
+        self.assertNotEqual(companion.vault.root, external.resolve())
+        self.assertFalse((external / "memory.sqlite3").exists())
+
+    def test_cloud_opt_in_includes_external_provenance_under_budget_guard(self) -> None:
+        external = self.root / "Personal_Vault"
+        (external / "notes").mkdir(parents=True)
+        (external / "notes" / "atlas.md").write_text(
+            "# Personal notes\n\n"
+            "External sentinel: the atlas lamp belongs to an external vault. Analyze notes carefully.\n",
+            encoding="utf-8",
+        )
+        companion = self.make(
+            install="install-optin",
+            read_only_vaults=[external],
+            allow_external_memory_to_cloud=True,
+        )
+        reply = companion.respond(
+            "Please analyze what I noted about the atlas lamp.",
+            session_id="cloud-optin",
+            estimated_cloud_cost=0.2,
+        )
+        self.assertEqual(reply.route, "cloud")
+        system = self.cloud.calls[0][0]["content"]
+        self.assertIn("External sentinel: the atlas lamp", system)
+        self.assertIn("external:Personal_Vault/notes/atlas.md#L", system)
+        self.assertTrue(any(hit.source.startswith("external:") for hit in reply.memory))
+        self.assertIsNotNone(reply.reservation_id)
+        self.assertAlmostEqual(companion.budget.spend("cloud-optin").session, 0.2)
+
 
 class CliTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -781,6 +871,69 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(local.calls), 1)
         self.assertTrue(Path(result["path"]).is_file())
         self.assertNotIn("sk-test-secret-should-never-print", out)
+
+    def test_cli_read_only_vault_flag_and_cloud_privacy_opt_in(self) -> None:
+        external = self.root.parent / "Personal_Vault"
+        (external / "notes").mkdir(parents=True)
+        (external / "notes" / "atlas.md").write_text(
+            "# Personal notes\n\n"
+            "External sentinel: the atlas lamp belongs to an external vault. Analyze notes carefully.\n",
+            encoding="utf-8",
+        )
+        code, out, err = self.run_cli(
+            ["init", "--root", str(self.root), "--read-only-vault", str(external)]
+        )
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(
+            json.loads(out)["read_only_vaults"], [str(external.resolve())]
+        )
+        code, out, err = self.run_cli(
+            [
+                "recall", "--root", str(self.root), "--read-only-vault", str(external),
+                "--query", "atlas lamp",
+            ]
+        )
+        self.assertEqual((code, err), (0, ""), out)
+        hits = json.loads(out)["hits"]
+        self.assertTrue(
+            any(h["source"] == "external:Personal_Vault/notes/atlas.md" for h in hits)
+        )
+        cloud_default = FakeProvider(
+            "Cloud default.", provider="deepseek", model="deepseek-chat"
+        )
+        cloud_optin = FakeProvider(
+            "Cloud opt-in.", provider="deepseek", model="deepseek-chat"
+        )
+        common = [
+            "chat", "--root", str(self.root), "--read-only-vault", str(external),
+            "--text", "Please analyze what I noted about the atlas lamp.",
+            "--session-cap", "1", "--day-cap", "2", "--month-cap", "5",
+        ]
+        code, out, err = self.run_cli(
+            common,
+            env={"DEEPSEEK_API_KEY": "sk-test-placeholder-RO"},
+            local_provider_factory=lambda: FakeProvider(),
+            cloud_provider_factory=lambda key: cloud_default,
+        )
+        self.assertEqual((code, err), (0, ""), out)
+        reply = json.loads(out)
+        self.assertEqual(reply["route"], "cloud")
+        prompt = "\n".join(m["content"] for m in cloud_default.calls[0])
+        self.assertNotIn("External sentinel", prompt)
+        self.assertFalse(any(h["source"].startswith("external:") for h in reply["memory"]))
+        code, out, err = self.run_cli(
+            [*common, "--allow-external-memory-to-cloud"],
+            env={"DEEPSEEK_API_KEY": "sk-test-placeholder-RO"},
+            local_provider_factory=lambda: FakeProvider(),
+            cloud_provider_factory=lambda key: cloud_optin,
+        )
+        self.assertEqual((code, err), (0, ""), out)
+        reply = json.loads(out)
+        self.assertEqual(reply["route"], "cloud")
+        prompt = "\n".join(m["content"] for m in cloud_optin.calls[0])
+        self.assertIn("External sentinel: the atlas lamp", prompt)
+        self.assertIn("external:Personal_Vault/notes/atlas.md#L", prompt)
+        self.assertTrue(any(h["source"].startswith("external:") for h in reply["memory"]))
 
 
 if __name__ == "__main__":

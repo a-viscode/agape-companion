@@ -9,6 +9,14 @@
         # paths: path.resolve() runs against the DSH process cwd, not this repo.
         # root: '/home/you/agape-data'      # Windows: 'C:\\Users\\you\\agape-data'
         # vaultDir: '/home/you/agape-vault' # Windows: 'C:\\Users\\you\\agape-vault'
+        # Optional read-only external vaults: indexed for recall with
+        # external:<label>/... provenance, never written. Absolute paths; up to
+        # 16 entries. 00_Anchors, 05_Budget_Logbook, hidden components and
+        # symlink escapes are excluded.
+        # readOnlyVaults:
+        #   - '/home/you/reference-vault'
+        # External-vault excerpts stay local unless explicitly opted into cloud:
+        # allowExternalMemoryToCloud: false
         python: python
         host: 'http://localhost:11434'
         model: 'gemma4:e4b'

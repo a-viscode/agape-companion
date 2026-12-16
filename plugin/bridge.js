@@ -113,6 +113,25 @@ export function buildSidecarArgs(config) {
   }
   const vaultDir = typeof cfg.vaultDir === 'string' && cfg.vaultDir.trim() !== '' ? cfg.vaultDir.trim() : null
   if (vaultDir !== null) args.push('--vault-dir', vaultDir)
+  if (cfg.readOnlyVaults !== undefined && cfg.readOnlyVaults !== null) {
+    if (!Array.isArray(cfg.readOnlyVaults)) {
+      throw new BridgeError('invalid_config', 'readOnlyVaults must be an array of non-empty strings')
+    }
+    for (const entry of cfg.readOnlyVaults) {
+      if (typeof entry !== 'string' || entry.trim() === '') {
+        throw new BridgeError('invalid_config', 'readOnlyVaults entries must be non-empty strings')
+      }
+      args.push('--read-only-vault', entry.trim())
+    }
+  }
+  if (
+    cfg.allowExternalMemoryToCloud !== undefined
+    && cfg.allowExternalMemoryToCloud !== null
+    && typeof cfg.allowExternalMemoryToCloud !== 'boolean'
+  ) {
+    throw new BridgeError('invalid_config', 'allowExternalMemoryToCloud must be a boolean')
+  }
+  if (cfg.allowExternalMemoryToCloud === true) args.push('--allow-external-memory-to-cloud')
   if (cfg.init === true) args.push('--init')
   return args
 }

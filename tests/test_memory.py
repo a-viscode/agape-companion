@@ -239,14 +239,329 @@ class MemoryStoreTests(unittest.TestCase):
         hits = store.recall("garden tomatoes watering", limit=5, token_budget=1000)
         self.assertEqual([h.turn for h in hits], [older_relevant, newer_weak])
         self.assertEqual([h.score for h in hits], [3.0, 1.0])
-        old_tie = store.append_turn(
+        old_dup = store.append_turn(
             "s2", "user", "priority paperwork", timestamp="2026-12-10T00:00:00+00:00"
         )
-        new_tie = store.append_turn(
+        new_dup = store.append_turn(
             "s2", "user", "priority paperwork", timestamp="2026-12-12T00:00:00+00:00"
         )
-        tied = store.recall("priority paperwork", limit=5, token_budget=1000)
+        deduped = store.recall("priority paperwork", limit=5, token_budget=1000)
+        self.assertEqual([h.turn for h in deduped], [new_dup])
+        self.assertNotIn(old_dup, [h.turn for h in deduped])
+        # Distinct, same-score turns still use recency to break ties.
+        old_tie = store.append_turn(
+            "s3", "user", "priority paperwork alpha", timestamp="2026-12-10T00:00:00+00:00"
+        )
+        new_tie = store.append_turn(
+            "s3", "user", "priority paperwork beta", timestamp="2026-12-12T00:00:00+00:00"
+        )
+        tied = store.recall("alpha beta", limit=5, token_budget=1000)
         self.assertEqual([h.turn for h in tied], [new_tie, old_tie])
+
+    def test_repeated_questions_collapse_and_fact_is_recalled(self) -> None:
+        store = self.store()
+        question = "Hello Agape. In one short sentence, what is my priority this week?"
+        repeated = [
+            store.append_turn(
+                f"session-{i}",
+                "user",
+                question,
+                timestamp=f"2026-12-15T0{i}:00:00+00:00",
+            )
+            for i in range(8)
+        ]
+        fact = store.append_turn(
+            "session-fact",
+            "assistant",
+            "Your priority this week is finishing the tax letter.",
+            timestamp="2026-12-15T00:30:00+00:00",
+        )
+        hits = store.recall(question, limit=5, token_budget=2000)
+        self.assertEqual(len([h for h in hits if h.turn and h.turn.content == question]), 1)
+        self.assertIn(fact.turn_id, [h.turn.turn_id for h in hits if h.turn])
+        self.assertEqual(len([h for h in hits if h.turn is not None]), 2)
+        representative = next(h for h in hits if h.turn and h.turn.content == question)
+        self.assertEqual(representative.turn, repeated[-1])
+        self.assertEqual(representative.score, 7.0)
+        fact_hit = next(h for h in hits if h.turn and h.turn.turn_id == fact.turn_id)
+        self.assertEqual(fact_hit.score, 2.0)
+        top_two = store.recall(question, limit=2, token_budget=2000)
+        self.assertEqual(
+            {h.turn.turn_id for h in top_two if h.turn},
+            {repeated[-1].turn_id, fact.turn_id},
+        )
+
+    def test_external_notes_cannot_crowd_out_direct_turn_memory(self) -> None:
+        external = self.root / "ext-vault-b"
+        notes = external / "notes"
+        notes.mkdir(parents=True)
+        query = "Hello Agape. In one short sentence, what is my priority this week?"
+        phrase = "hello agape one short sentence priority week "
+        huge = (
+            "# Skill reference\n\n"
+            + (phrase * 6)
+            + ("lorem ipsum dolor sit amet " * 400)
+        )
+        (notes / "huge.md").write_text(huge, encoding="utf-8")
+        guard = (
+            "# Guard release prep\n\n"
+            + (phrase * 3)
+            + "priority "
+            + ("lorem ipsum dolor sit amet " * 93)
+        )
+        (notes / "guard.md").write_text(guard, encoding="utf-8")
+        brief = (
+            "# Weekly brief\n\n"
+            + phrase
+            + "hello agape one short priority "
+            + ("lorem ipsum dolor sit amet " * 10)
+        )
+        (notes / "brief.md").write_text(brief, encoding="utf-8")
+        session_brief = (
+            "# Session brief\n\n"
+            + "hello agape one short priority week "
+            + "lorem ipsum dolor sit amet lorem ipsum"
+        )
+        (notes / "session.md").write_text(session_brief, encoding="utf-8")
+        self.assertGreater(estimate_tokens(huge), 800)
+        self.assertEqual(estimate_tokens(guard), 670)
+        self.assertEqual(estimate_tokens(brief), 91)
+
+        store = MemoryStore(
+            Config.for_install(
+                self.root / "install",
+                vault_dir=self.vault_dir,
+                read_only_vaults=[external],
+            )
+        )
+        repeated = [
+            store.append_turn(
+                f"session-{i}",
+                "user",
+                query,
+                timestamp=f"2026-12-15T0{i}:00:00+00:00",
+            )
+            for i in range(8)
+        ]
+        answer = store.append_turn(
+            "session-fact",
+            "assistant",
+            "Your priority this week is to finish the Agape Companion local Reflex demo and rest properly.",
+            timestamp="2026-12-15T08:00:00+00:00",
+        )
+        fact = store.append_turn(
+            "session-fact",
+            "user",
+            "My priority this week is to finish the Agape Companion local Reflex demo and rest properly.",
+            timestamp="2026-12-15T09:00:00+00:00",
+        )
+        greeting = store.append_turn(
+            "session-other", "user", "Hello Babe!", timestamp="2026-12-15T09:05:00+00:00"
+        )
+
+        hits = store.recall(query, limit=5, token_budget=800)
+        turn_ids = {hit.turn.turn_id for hit in hits if hit.turn is not None}
+        self.assertIn(fact.turn_id, turn_ids)
+        self.assertIn(answer.turn_id, turn_ids)
+        self.assertEqual(sum(hit.turn is not None for hit in hits), 3)
+        self.assertEqual(len([h for h in hits if h.turn and h.turn.content == query]), 1)
+        self.assertNotIn(greeting.turn_id, turn_ids)
+        self.assertTrue(
+            any(hit.kind == "note" and hit.source.startswith("external:") for hit in hits)
+        )
+        self.assertLessEqual(len(hits), 5)
+        self.assertLessEqual(sum(estimate_tokens(hit.text) for hit in hits), 800)
+        self.assertEqual(
+            len({h.turn.turn_id for h in hits if h.turn and h.turn.content == query}), 1
+        )
+
+        top_one = store.recall(query, limit=1, token_budget=800)
+        self.assertEqual(len(top_one), 1)
+        self.assertEqual(top_one[0].turn, repeated[-1])
+        top_three = store.recall(query, limit=3, token_budget=800)
+        self.assertLessEqual(len(top_three), 3)
+        self.assertLessEqual(sum(estimate_tokens(hit.text) for hit in top_three), 800)
+        self.assertIn(fact.turn_id, {h.turn.turn_id for h in top_three if h.turn})
+        self.assertEqual(sum(h.turn is not None for h in top_three), 2)
+        self.assertTrue(any(h.kind == "note" for h in top_three))
+        top_ten = store.recall(query, limit=10, token_budget=800)
+        self.assertLessEqual(len(top_ten), 10)
+        self.assertLessEqual(sum(estimate_tokens(hit.text) for hit in top_ten), 800)
+        self.assertIn(fact.turn_id, {h.turn.turn_id for h in top_ten if h.turn})
+        self.assertTrue(
+            any(hit.kind == "note" and hit.source.startswith("external:") for hit in top_ten)
+        )
+        self.assertNotIn(greeting.turn_id, {h.turn.turn_id for h in top_ten if h.turn})
+
+    def test_near_duplicate_representative_rules_and_distinct_turns_survive(self) -> None:
+        store = self.store()
+        base = "priority alpha one two three four five six seven eight"
+        longer_older = store.append_turn(
+            "s1", "user", base + " nine", timestamp="2026-12-10T00:00:00+00:00"
+        )
+        shorter_newer = store.append_turn(
+            "s1", "user", base, timestamp="2026-12-12T00:00:00+00:00"
+        )
+        hits = store.recall("priority alpha", limit=5, token_budget=2000)
+        self.assertEqual([h.turn for h in hits], [longer_older])
+        self.assertNotIn(shorter_newer, [h.turn for h in hits])
+
+        spaced = store.append_turn(
+            "s3", "user", "Priority:   paperwork!", timestamp="2026-12-13T00:00:00+00:00"
+        )
+        plain = store.append_turn(
+            "s3", "user", "priority paperwork", timestamp="2026-12-14T00:00:00+00:00"
+        )
+        paperwork = [h.turn for h in store.recall("paperwork", limit=5, token_budget=2000) if h.turn]
+        self.assertEqual(paperwork, [spaced])
+        self.assertNotIn(plain, paperwork)
+
+        taxes = store.append_turn(
+            "s4", "user", "My priority is finishing taxes.", timestamp="2026-12-14T01:00:00+00:00"
+        )
+        dentist = store.append_turn(
+            "s4", "user", "My priority is calling the dentist.", timestamp="2026-12-14T02:00:00+00:00"
+        )
+        distinct = store.recall("finishing calling", limit=5, token_budget=2000)
+        self.assertEqual(
+            {h.turn.turn_id for h in distinct if h.turn},
+            {taxes.turn_id, dentist.turn_id},
+        )
+
+    def test_external_vaults_are_read_only_indexed_with_exclusions_and_refresh(self) -> None:
+        external = self.root / "ext-vault-b"
+        (external / "notes").mkdir(parents=True)
+        (external / "00_Anchors").mkdir()
+        (external / "05_Budget_Logbook").mkdir()
+        (external / ".obsidian").mkdir()
+        note_path = external / "notes" / "plan.md"
+        note_text = "# External plan\n\nExternal sentinel: finish the quarterly report.\n"
+        note_path.write_text(note_text, encoding="utf-8")
+        (external / "00_Anchors" / "secret.md").write_text(
+            "# Anchor\n\nAnchorzebra never recalled.\n", encoding="utf-8"
+        )
+        (external / "05_Budget_Logbook" / "log.md").write_text(
+            "# Budget\n\nBudgetzebra never recalled.\n", encoding="utf-8"
+        )
+        (external / ".obsidian" / "cache.md").write_text(
+            "# Hidden\n\nHiddenzebra never recalled.\n", encoding="utf-8"
+        )
+        (external / "notes" / ".hidden.md").write_text(
+            "# Hidden\n\nHiddenfilezebra never recalled.\n", encoding="utf-8"
+        )
+        hidden_own = self.vault_dir / ".obsidian" / "hidden.md"
+        hidden_own.parent.mkdir()
+        hidden_own.write_text("# Own hidden\n\nOwnhiddenzebra never recalled.\n", encoding="utf-8")
+        config = Config.for_install(
+            self.root / "install",
+            vault_dir=self.vault_dir,
+            read_only_vaults=[external, external, self.vault_dir],
+        )
+        self.assertEqual(config.read_only_vaults, (external.resolve(),))
+        before = {
+            path.relative_to(external).as_posix(): path.read_bytes()
+            for path in external.rglob("*")
+            if path.is_file()
+        }
+        store = MemoryStore(config)
+        hits = [h for h in store.recall("external sentinel quarterly report") if h.kind == "note"]
+        self.assertEqual(len(hits), 1)
+        hit = hits[0]
+        expected_path = "external:ext-vault-b/notes/plan.md"
+        self.assertEqual(hit.source, expected_path)
+        ref = hit.source_ref
+        self.assertIsNotNone(ref)
+        assert ref is not None
+        self.assertEqual(ref.path, expected_path)
+        self.assertEqual(ref.heading, "External plan")
+        self.assertEqual((ref.line_start, ref.line_end), (1, 3))
+        expected_text = "\n".join(note_text.splitlines()[0:3])
+        self.assertEqual(hit.text, expected_text)
+        self.assertEqual(ref.sha256, sha256_text(expected_text))
+        for query in (
+            "anchorzebra",
+            "budgetzebra",
+            "hiddenzebra",
+            "hiddenfilezebra",
+            "ownhiddenzebra",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(store.recall(query), [])
+        with closing(sqlite3.connect(config.db_path)) as db:
+            indexed = sorted(row[0] for row in db.execute("SELECT path FROM note_files"))
+        self.assertEqual(indexed, [expected_path])
+        self.assertFalse((external / "memory.sqlite3").exists())
+        after = {
+            path.relative_to(external).as_posix(): path.read_bytes()
+            for path in external.rglob("*")
+            if path.is_file()
+        }
+        self.assertEqual(before, after)
+
+        revised = "# External plan\n\nRevised external sentinel: file the report.\n"
+        note_path.write_text(revised, encoding="utf-8")
+        self.assertEqual(store.recall("quarterly"), [])
+        revised_hits = [
+            h for h in store.recall("revised external sentinel file report") if h.kind == "note"
+        ]
+        self.assertEqual(len(revised_hits), 1)
+        self.assertEqual(revised_hits[0].text, revised.rstrip("\n"))
+        note_path.unlink()
+        self.assertEqual(store.recall("revised external sentinel"), [])
+        with closing(sqlite3.connect(config.db_path)) as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM note_files").fetchone()[0], 0
+            )
+
+    def test_missing_external_vault_and_duplicate_labels_are_tolerated(self) -> None:
+        first = self.root / "One" / "Shared"
+        second = self.root / "Two" / "Shared"
+        first.mkdir(parents=True)
+        second.mkdir(parents=True)
+        (first / "a.md").write_text(
+            "# A\n\nFirst vault unique sentinel alpha.\n", encoding="utf-8"
+        )
+        (second / "a.md").write_text(
+            "# B\n\nSecond vault unique sentinel beta.\n", encoding="utf-8"
+        )
+        missing = self.root / "DoesNotExist"
+        config = Config.for_install(
+            self.root / "install",
+            vault_dir=self.vault_dir,
+            read_only_vaults=[missing, first, second],
+        )
+        store = MemoryStore(config)
+        paths = sorted(
+            h.source for h in store.recall("sentinel alpha beta") if h.kind == "note"
+        )
+        self.assertEqual(paths, ["external:Shared-2/a.md", "external:Shared/a.md"])
+        self.assertFalse(missing.exists())
+        self.vault.write_note("notes/local.md", "# Local\n\nLocal sentinel works.\n")
+        self.assertEqual(
+            [h.source for h in store.recall("local works")], ["notes/local.md"]
+        )
+
+    def test_external_symlink_escape_is_ignored_when_symlinks_available(self) -> None:
+        external = self.root / "External"
+        (external / "notes").mkdir(parents=True)
+        outside = self.root / "Outside"
+        outside.mkdir()
+        (outside / "escape.md").write_text(
+            "# Escape\n\nEscapezebra outside.\n", encoding="utf-8"
+        )
+        try:
+            (external / "notes" / "escape.md").symlink_to(outside / "escape.md")
+            (external / "linked").symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("file or directory symlinks are not available here")
+        store = MemoryStore(
+            Config.for_install(
+                self.root / "install",
+                vault_dir=self.vault_dir,
+                read_only_vaults=[external],
+            )
+        )
+        self.assertEqual(store.recall("escapezebra"), [])
 
     def test_note_sections_have_exact_lines_heading_and_hash(self) -> None:
         note = (

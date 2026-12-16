@@ -22,6 +22,12 @@ notes and troubleshooting.
   (provider `agape`, model `agape-companion`).
 - **Its own vault.** Every install is copied from an empty Markdown template; notes, memories and
   weekly plans live there. A separate data root holds `memory.sqlite3` and `budget.sqlite3`.
+- **Two-seat, read-only access.** Agape writes only its own vault. Additional Obsidian vaults
+  configured as read-only are indexed for recall with `external:<label>/...` provenance and are
+  never modified; their anchors, budget folders, hidden files and symlinks are excluded.
+- **Memory quality.** Recall collapses duplicate and near-duplicate turns, and reserves part of
+  the result set and token budget for direct conversational memories before notes fill the rest,
+  so large reference vaults cannot crowd out what you told it.
 
 The first demo is the point of the whole thing: it recalls a priority from a prior session you did
 not repeat; it tells a hard truth with care instead of agreeing; and it turns raw notes into a
@@ -69,12 +75,28 @@ From a checkout without installing, put `src` on `PYTHONPATH` (PowerShell:
   missing or empty; it never overwrites a non-empty vault. With `--pull-model` it explicitly runs
   `ollama pull <model>` (argv list, no shell). Ollama itself is never installed for you.
 - `agape doctor` is read-only. It prints JSON checks for Python, vault, anchor, data root, Ollama
-  `/api/tags`, model presence, and whether `DEEPSEEK_API_KEY` is set (never the key). Exit code `0`
-  means the local stack is ready; no model call is made.
+  `/api/tags`, model presence, optional read-only external vaults, and whether `DEEPSEEK_API_KEY`
+  is set (never the key). Exit code `0` means the local stack is ready; no model call is made.
+  Missing or unreadable external vaults are optional warnings and do not make the stack unready.
 - `--root` is optional on every subcommand and defaults to `~/.agape-companion`; without
   `--vault-dir`, the vault defaults to `<root>/vault`. For DSH plugin config, pass `root` and
   `vaultDir` as **absolute paths** when overriding them (they resolve against the DSH working
   directory), or leave them unset for the same portable defaults.
+- **Read-only external vaults.** Pass repeatable `--read-only-vault PATH` to `init`, `setup`,
+  `doctor`, `remember`, `recall`, `chat`, and `weekly-review`. External Markdown is indexed
+  alongside your own notes with provenance `external:<label>/<relative_posix>`; external
+  `00_Anchors` and `05_Budget_Logbook` folders, hidden components (`.obsidian`, `.git`, dot-files),
+  symlinks and symlink escapes are skipped. The companion vault still excludes `anchors/` and
+  `runbooks/`. `setup` includes `read_only_vaults` in its output and never writes there; `doctor`
+  reports `read_only_vaults` and `external_vaults` (`path`, `exists`, `readable`, `detail`).
+- **Retrieval quality.** Before applying `limit` and `token_budget` (both remain hard caps), recall
+  collapses duplicate/near-duplicate turns — exact normalized text or token-set Jaccard >= 0.9 —
+  keeping the highest score, then longer text, then newest turn across sessions. Notes with distinct
+  provenance are never collapsed against each other. When turns match, up to `ceil(limit/2)` slots
+  and at least half the token budget (while that quota is below `limit`) are reserved for top turn
+  hits before notes fill remaining slots by score, so large external references cannot crowd out
+  direct conversational memory. Weak score-1 greeting/noise turns are skipped when stronger turn
+  matches exist.
 - Hardware measured for `gemma4:e4b` (~5 GB class) on an RTX 4060 Laptop 8 GB: **11–15 s warm**,
   **211–272 s cold load**. Other hardware varies; cold load is why the default local timeout is
   420 s. Details and config keys are in [docs/SETUP.md](docs/SETUP.md).
@@ -86,10 +108,16 @@ Install the `plugin/` directory through DSH's plugin manager (**Plugins → Add 
 `~/.agape-companion` (from `os.homedir()`) and the vault stays at `<root>/vault` unless `vaultDir`
 is set.
 
-Plugin config `root` and `vaultDir` are resolved against the DSH process's working directory, not
-this repo, so give them **absolute paths** (for example `/home/you/agape-data` and
-`/home/you/agape-vault`, or on Windows `C:\Users\you\agape-data` and `C:\Users\you\agape-vault`),
-or leave them unset to use the portable defaults. `python` must be an interpreter that can run the
+Plugin config `root`, `vaultDir` and `readOnlyVaults` are resolved against the DSH process's
+working directory, not this repo, so give them **absolute paths** (for example
+`/home/you/agape-data`, `/home/you/agape-vault`, `/home/you/reference-vault`, or on Windows
+`C:\Users\you\agape-data` and `C:\Users\you\agape-vault`), or leave them unset to use the portable
+defaults (`~/.agape-companion`, `<root>/vault`, `[]`). `readOnlyVaults` takes up to 16 external
+vault paths (each a non-empty string, at most 2000 characters, no control characters).
+`allowExternalMemoryToCloud` defaults to `false` and keeps external-vault excerpts out of cloud
+prompts and from that reply's `memory`; local routes include them. Set it to `true` (CLI
+`--allow-external-memory-to-cloud`) to opt in to sending external excerpts to the cloud provider.
+`python` must be an interpreter that can run the
 package: the one you ran `pip install .` into, or one that can import `agape_companion` through
 `repoSrc`. `repoSrc` defaults to `<plugin>/../src`; when the plugin is linked or installed from
 this repo that resolves to this repo's `src`. If the plugin folder is copied elsewhere, set
@@ -111,6 +139,10 @@ per line on stdout: `{"id": ..., "ok": true, "result": ...}` or
 `ping`, `remember`, `recall`, `chat`, `weekly_review` and `spend`. Input lines are capped at 1 MiB;
 stdout carries protocol JSON only. See [docs/SETUP.md](docs/SETUP.md) and `plugin/README.md` for
 flags and error codes.
+
+The sidecar also accepts repeatable `--read-only-vault PATH` and `--allow-external-memory-to-cloud`.
+`ping` reports `root` as the data root, `vault` as the actual own-vault path, `read_only_vaults` as
+a count, and `allow_external_memory_to_cloud` as a boolean (not external paths).
 
 ## Tests
 
@@ -135,8 +167,14 @@ packages. Both run from the repository root.
   environment and all three caps (`--session-cap`, `--day-cap`, `--month-cap`; plugin `sessionCap`,
   `dayCap`, `monthCap`). Requests are refused fail-closed when the key is absent or any cap is
   missing or exhausted. Spend is recorded under the data root.
-- **Vault isolation.** Each install gets its own vault; the core reads and writes only that
-  directory and ships with an empty template. Keep SQLite files out of the vault.
+- **Vault isolation.** Each install gets its own vault; the core writes only that vault and the data
+  root and ships with an empty template. Vaults configured as read-only are indexed for recall but
+  never written; missing or unreadable ones are skipped. Keep SQLite files out of the vault.
+- **External-memory cloud boundary.** External-vault excerpts are local-only by default: on a cloud
+  route they are removed before the memory context is rendered and from that reply's `memory`.
+  Sending them to DeepSeek requires the explicit `--allow-external-memory-to-cloud` /
+  `allowExternalMemoryToCloud: true` opt-in. Recent conversation turns are not classified as
+  external memories.
 
 ## Limitations
 
@@ -149,8 +187,12 @@ packages. Both run from the repository root.
 - **Local inference needs your own GPU.** Expect slower replies, partial GPU offload or
   out-of-memory errors below the ~8 GB VRAM class tested here. `gemma4:e4b` latency was measured on
   one machine and one model tag.
-- Read-only access to other Obsidian vaults is not implemented. There is no document or
-  company-knowledge ingestion; memory comes from turns you store and from runbook notes.
+- **Read-only external recall is deterministic keyword/section indexing, not semantic search.**
+  Like own-note indexing it uses no embeddings and no LLM; changes are picked up on the next
+  recall/index refresh. Symlinked or hidden external content is intentionally not indexed.
+  Missing or unreadable external vaults are tolerated (skipped with an optional doctor warning).
+  There is no document or company-knowledge ingestion; memory comes from turns you store, runbook
+  notes, and configured read-only vaults.
 - The weekly-review runbook is local-only. Budget caps are enforced but are not a dynamic budget
   UI. `agape doctor` checks presence, not answer quality or latency.
 

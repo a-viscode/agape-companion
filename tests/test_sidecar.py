@@ -764,6 +764,51 @@ class RobustnessTests(SidecarTestBase):
         self.assertIn("STRAY-LIBRARY-LOG", stderr_capture.getvalue())
 
 
+    def test_read_only_vault_and_cloud_privacy_flags_reach_companion(self) -> None:
+        own_vault = self.root.parent / "own-vault"
+        external = self.root.parent / "External_Vault"
+        (external / "notes").mkdir(parents=True)
+        (external / "notes" / "atlas.md").write_text(
+            "# Personal notes\n\n"
+            "External sentinel: the atlas lamp belongs to an external vault. Analyze notes carefully.\n",
+            encoding="utf-8",
+        )
+        requests = [
+            {"id": 1, "method": "ping", "params": {}},
+            {"id": 2, "method": "recall", "params": {"query": "atlas lamp"}},
+            {
+                "id": 3,
+                "method": "chat",
+                "params": {"text": "Please analyze what I noted about the atlas lamp."},
+            },
+        ]
+        code, out, err = self.run_main(
+            [
+                "--root", str(self.root), "--vault-dir", str(own_vault), "--init",
+                "--read-only-vault", str(external), "--read-only-vault", str(external),
+                "--allow-external-memory-to-cloud",
+                "--session-cap", "1", "--day-cap", "2", "--month-cap", "3",
+            ],
+            requests,
+            env={"DEEPSEEK_API_KEY": "sk-test-sidecar-flag"},
+            local_factory=lambda: self.local,
+            cloud_factory=lambda key: self.cloud,
+        )
+        self.assertEqual((code, err), (0, ""), out)
+        responses = [json.loads(line) for line in out.splitlines()]
+        ping = responses[0]["result"]
+        self.assertEqual(ping["read_only_vaults"], 1)
+        self.assertIs(ping["allow_external_memory_to_cloud"], True)
+        hits = responses[1]["result"]["hits"]
+        self.assertTrue(
+            any(h["source"] == "external:External_Vault/notes/atlas.md" for h in hits)
+        )
+        self.assertEqual(responses[2]["result"]["route"], "cloud")
+        cloud_system = self.cloud.calls[0][0]["content"]
+        self.assertIn("External sentinel: the atlas lamp", cloud_system)
+        self.assertIn("external:External_Vault/notes/atlas.md#L", cloud_system)
+
+
 class WiringTests(SidecarTestBase):
     def test_cloud_wiring_requires_key_and_all_caps(self) -> None:
         Companion.init(self.root)  # empty vault, no budget; main reopens this install

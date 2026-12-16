@@ -9,6 +9,8 @@ import { ConfigError, DEFAULT_ROOT, apply, inject, registerTools, resolveConfig 
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const srcDir = path.join(repoRoot, 'src')
+const EXT_A = 'C:' + '\\tmp\\ext-vault-a'
+const EXT_B = 'C:' + '\\tmp\\ext-vault-b'
 
 class FakeBridge {
   constructor(handler) {
@@ -88,6 +90,8 @@ test('resolveConfig defaults, key set and default memory vault', () => {
   assert.equal(cfg.root, path.join(os.homedir(), '.agape-companion'))
   assert.equal(cfg.root, DEFAULT_ROOT)
   assert.equal(cfg.vaultDir, null)
+  assert.deepEqual(cfg.readOnlyVaults, [])
+  assert.equal(cfg.allowExternalMemoryToCloud, false)
   assert.equal(cfg.python, 'python')
   assert.equal(cfg.host, 'http://localhost:11434')
   assert.equal(cfg.model, 'gemma4:e4b')
@@ -104,8 +108,9 @@ test('resolveConfig defaults, key set and default memory vault', () => {
   assert.equal(cfg.repoSrc, path.resolve(repoRoot, 'src'))
   assert.equal(cfg.cwd, path.resolve(repoRoot, 'plugin'))
   assert.deepEqual(Object.keys(cfg).sort(), [
-    'baseUrl', 'cloudModel', 'currency', 'cwd', 'dayCap', 'host', 'init', 'localTimeoutMs',
-    'model', 'monthCap', 'python', 'repoSrc', 'root', 'sessionCap', 'timeoutMs', 'vaultDir',
+    'allowExternalMemoryToCloud', 'baseUrl', 'cloudModel', 'currency', 'cwd', 'dayCap', 'host',
+    'init', 'localTimeoutMs', 'model', 'monthCap', 'python', 'readOnlyVaults', 'repoSrc', 'root',
+    'sessionCap', 'timeoutMs', 'vaultDir',
   ])
 })
 
@@ -113,6 +118,8 @@ test('resolveConfig accepts documented overrides and rejects invalid types/numbe
   const cfg = resolveConfig({
     root: 'C:\\tmp\\agape-override-vault',
     vaultDir: 'C:\\tmp\\agape-vault',
+    readOnlyVaults: [EXT_A, EXT_B],
+    allowExternalMemoryToCloud: true,
     python: 'C:\\Python315\\python.exe',
     host: 'https://localhost:11434',
     model: 'gemma4:latest',
@@ -135,11 +142,18 @@ test('resolveConfig accepts documented overrides and rejects invalid types/numbe
   assert.equal(cfg.timeoutMs, 1234)
   assert.equal(cfg.localTimeoutMs, 600000)
   assert.equal(cfg.vaultDir, path.resolve('C:\\tmp\\agape-vault'))
+  assert.deepEqual(cfg.readOnlyVaults, [
+    path.resolve('C:\\tmp\\ext-vault-a'),
+    path.resolve('C:\\tmp\\ext-vault-b'),
+  ])
+  assert.equal(cfg.allowExternalMemoryToCloud, true)
   assert.equal(cfg.init, true)
   assert.equal(cfg.repoSrc, path.resolve(repoRoot, 'plugin', 'relative-src'))
   assert.equal(Object.hasOwn(cfg, 'ignoredKey'), false)
   assert.equal(resolveConfig({ baseUrl: '' }).baseUrl, null)
   assert.equal(resolveConfig({ vaultDir: '' }).vaultDir, null)
+  assert.deepEqual(resolveConfig({ readOnlyVaults: null }).readOnlyVaults, [])
+  assert.equal(resolveConfig({ allowExternalMemoryToCloud: null }).allowExternalMemoryToCloud, false)
   assert.equal(resolveConfig({ root: 'C:\\tmp\\x', sessionCap: null, dayCap: null, monthCap: null }).sessionCap, null)
 
   const bad = [
@@ -171,6 +185,15 @@ test('resolveConfig accepts documented overrides and rejects invalid types/numbe
     { localTimeoutMs: true },
     { vaultDir: 123 },
     { vaultDir: 'C:\\tmp\\bad\nvault' },
+    { readOnlyVaults: EXT_A },
+    { readOnlyVaults: [123] },
+    { readOnlyVaults: [''] },
+    { readOnlyVaults: ['   '] },
+    { readOnlyVaults: ['bad\nvault'] },
+    { readOnlyVaults: ['x'.repeat(2001)] },
+    { readOnlyVaults: Array.from({ length: 17 }, (_, index) => `vault-${index}`) },
+    { allowExternalMemoryToCloud: 'yes' },
+    { allowExternalMemoryToCloud: 1 },
     { init: 'yes' },
   ]
   for (const input of bad) {

@@ -148,7 +148,8 @@ What setup does:
 - With `--pull-model`, it runs `ollama pull <model>` as a subprocess argv list (no shell) if
   `ollama` is found on `PATH`. It never installs Ollama.
 - It prints one JSON object with `ok`, `vault_status`, `vault_detail`, `data_detail`, paths,
-  `pull` (`requested`, `status`: `not_requested` / `pulled` / `failed` / `unavailable`, plus
+  `read_only_vaults` (resolved read-only external vault paths; setup never writes there), `pull`
+  (`requested`, `status`: `not_requested` / `pulled` / `failed` / `unavailable`, plus
   `returncode` and `detail`), and `next_steps`.
 
 Exit codes: `0` when the vault and data root are ready (even if the optional pull was unavailable
@@ -184,10 +185,14 @@ JSON with a `checks` array and `next_steps`:
 | `ollama` | `/api/tags` is reachable and returns a model list | Yes |
 | `model` | Requested model name is listed by Ollama | Yes |
 | `cloud` | Only reports whether `DEEPSEEK_API_KEY` is present; never prints it | No |
+| `external_vaults` | Each configured `--read-only-vault` exists and is readable; skippable and never written | No (warning) |
 
 `ready` is `true` and the exit code is `0` only when all required checks pass. Otherwise the exit
 code is `1` and `next_steps` names the fix. `cloud.configured` is informational: the local stack
-can be ready without any cloud key.
+can be ready without any cloud key. `doctor` also returns `read_only_vaults` (configured paths)
+and `external_vaults` (per-vault `path`, `exists`, `readable`, `detail`). A missing or unreadable
+external vault is reported in `external_vaults` and `next_steps` but does not make the local stack
+unready; recall simply skips it until it is available.
 
 ## 6. Vault configuration
 
@@ -202,9 +207,25 @@ can be ready without any cloud key.
 - `agape weekly-review` writes its plan to `plans/YYYY-MM-DD-weekly-review.md` inside the vault and
   refuses to overwrite an existing plan.
 - The CLI accepts `--vault-dir` on every vault-using command. In DSH plugin config, use `root`
-  (data) and `vaultDir` (vault).
-- Reading other Obsidian vaults read-only is **not implemented**; `Vault` confines all reads and
-  writes to the configured vault directory.
+  (data) and `vaultDir` (own vault).
+- **Two-seat read-only access.** Agape writes only its own vault. Every CLI command that builds
+  `Config` (`init`, `setup`, `doctor`, `remember`, `recall`, `chat`, `weekly-review`) accepts
+  repeatable `--read-only-vault PATH`; the sidecar accepts the same flags and the plugin uses
+  `readOnlyVaults: [...]` (up to 16 non-empty strings, no control characters). External Markdown
+  is indexed for recall alongside own notes with provenance `external:<vault_label>/<relative_posix>`,
+  accurate line ranges and sha256; own notes keep `<relative_posix>`. Read-only means indexing and
+  recall never create, edit or delete files in external vaults (SQLite stays under the data root).
+- **Exclusions/confinement.** External `00_Anchors` and `05_Budget_Logbook` folders, hidden
+  components (`.obsidian`, `.git`, dot-files), symlinks and symlink escapes are skipped. The
+  companion vault still excludes `anchors/` and `runbooks/`. Missing or unreadable external
+  vaults are tolerated (skipped; doctor reports an optional warning). No `MemoryStore`/`Vault`
+  write or delete API accepts an external vault path.
+- **Cloud privacy.** External-vault hits are local-only by default: on a cloud route they are
+  removed before the memory context is rendered, and the same filtered hits are returned in
+  `reply.memory`; recent turns in the current session are still treated as turns. Local routes
+  include external hits normally. Set `--allow-external-memory-to-cloud` on CLI `chat` (or
+  `allowExternalMemoryToCloud: true` in plugin config / sidecar flag) to send external excerpts
+  to the cloud provider; provenance `external:<label>/...` is then included in the prompt.
 
 ## 7. DSH plugin
 
@@ -225,6 +246,8 @@ Set these in the plugin row's config (see `plugin/cordis.patch.yml` for a comple
 |---|---|
 | `root` | Data root — **absolute path** when set, e.g. `/home/you/agape-data` or `C:\Users\you\agape-data` (must match the `--root` you passed to setup). Omit to use the default `~/.agape-companion`. |
 | `vaultDir` | Vault directory — **absolute path** when set, e.g. `/home/you/agape-vault` or `C:\Users\you\agape-vault` (must match `--vault-dir`). Omit to use `<root>/vault`. |
+| `readOnlyVaults` | Optional array of external vault paths to index read-only for recall (`--read-only-vault` repeated). Defaults to `[]`; each entry must be a non-empty string, at most 2000 characters, with no control characters; at most 16 entries. Never written. |
+| `allowExternalMemoryToCloud` | Boolean, default `false`. `false` keeps external-vault excerpts out of cloud-routed prompts and `reply.memory`; `true` opts in to including them with provenance. |
 | `python` | Interpreter that can run the package: the one you installed into with `pip install .`, or one that can import `agape_companion` through `repoSrc`. |
 | `host` | Ollama URL, default `http://localhost:11434`. |
 | `model` | Local model, default `gemma4:e4b`. Keep it identical to what you pulled and what `agape doctor` checks. |
@@ -234,12 +257,15 @@ Set these in the plugin row's config (see `plugin/cordis.patch.yml` for a comple
 | `init` | `true` passes `--init` to create a fresh vault; refuses a non-empty vault. One-shot — set it back to `false` afterwards. |
 | `repoSrc` | Directory prepended to `PYTHONPATH`; defaults to `<plugin>/../src`, which is this repo's `src` when the plugin is linked/installed from this repo. If the plugin folder is copied elsewhere, set this to the absolute path of this repo's `src` folder. |
 
-Plugin `root` and `vaultDir` are resolved with `path.resolve()` against the DSH process's working
-directory, not the plugin or repo folder. Give both **absolute paths** when overriding them, or
-omit them for the portable defaults: `root` is `<your home directory>/.agape-companion` (computed
-from `os.homedir()`), and `vaultDir` is unset, which keeps the vault at `<root>/vault`. The
-relative `./agape-data` paths in the CLI examples above are resolved by your shell, so they are
-fine for CLI use.
+Plugin `root`, `vaultDir` and `readOnlyVaults` are resolved with `path.resolve()` against the DSH
+process's working directory, not the plugin or repo folder. Give **absolute paths** when
+overriding them (e.g. `/home/you/agape-data`, `/home/you/agape-vault`,
+`/home/you/reference-vault`, or on Windows `C:\Users\you\agape-data`). Defaults are portable:
+`root` is `<your home directory>/.agape-companion` (computed from `os.homedir()`),
+`vaultDir` is unset which keeps the vault at `<root>/vault`, and `readOnlyVaults` is empty (`[]`).
+The bundled patch leaves these path settings commented out, so no external vaults are configured
+by default. The relative `./agape-data` paths in the CLI examples are resolved by your shell, so
+they are fine for CLI use.
 
 `repoSrc` defaults to `<plugin>/../src`; when the plugin is linked or installed from this repo that
 resolves to this repo's `src`, so no extra config is needed. If the plugin folder is copied
@@ -290,6 +316,17 @@ all three caps (`--session-cap`, `--day-cap`, `--month-cap`). `weekly-review` is
 you prefer the module form, replace `agape` with `python -m agape_companion.cli` (with `src` on
 `PYTHONPATH` or the package installed).
 
+Repeatable `--read-only-vault PATH` works on `init`, `setup`, `doctor`, `remember`, `recall`,
+`chat`, and `weekly-review`; `chat` also accepts `--allow-external-memory-to-cloud` (off by
+default). External hits are returned by `recall` with `external:<label>/...` provenance and are
+included on local routes. Duplicate/near-duplicate turns are collapsed before recall selection
+(highest score, then longer text, then newest; across sessions); notes with different provenance
+are never collapsed. When turn hits exist, recall reserves up to `ceil(limit/2)` slots and at least
+half the token budget (while that quota is below `limit`) for top turn hits before notes fill the
+remaining slots by score, then fills leftover slots; weak score-1 greeting/noise turns are skipped
+when stronger turn matches exist. `limit` and `token_budget` stay hard caps, so large external
+reference sections cannot crowd out direct conversational memory.
+
 ## 9. Privacy, permissions and cost
 
 - **Local inference stays local.** The local path talks to Ollama at the configured `--host` /
@@ -304,7 +341,13 @@ you prefer the module form, replace `agape` with `python -m agape_companion.cli`
 - **Cloud cost.** Local replies consume your hardware and are free of API charges. Cloud
   escalation calls DeepSeek and is paid by your key; requests are refused fail-closed when the key
   is absent or any cap is missing/exhausted. Budget spend is stored under the data root.
-- **Vault isolation.** Agape reads and writes only its configured vault, never your other vaults.
+- **Vault isolation.** Agape writes only its own configured vault and data root. Other configured
+  `read_only_vaults` are read-only evidence: never written, and external anchors/budget folders,
+  hidden components and symlink escapes are excluded.
+- **External-memory cloud boundary.** External-vault excerpts are excluded from cloud prompts by
+  default (and from that cloud reply's `memory`); local Ollama prompts include them. Sending
+  them to DeepSeek requires the explicit `allowExternalMemoryToCloud`/`--allow-external-memory-to-cloud`
+  opt-in. Recent conversation turns are not classified as external memories.
 
 ## 10. Known limitations
 
@@ -317,14 +360,16 @@ you prefer the module form, replace `agape` with `python -m agape_companion.cli`
   your own key and caps.
 - Budget guard bookkeeping is fixed (spend is checked/enforced by the existing guard); it is not a
   dynamically adjustable budget UI.
-- Read-only access to other Obsidian vaults is planned, not implemented.
+- Read-only external vault recall is deterministic keyword/section indexing like own notes (no
+  embeddings, no LLM); changes are picked up on the next recall/index refresh, and symlinked or
+  hidden external content is intentionally not indexed.
 - `agape doctor` checks presence, not answer quality or latency; run one `agape chat` to measure
   your own warm/cold latency.
 - Setup/doctor do not manage Ollama models beyond an explicit `ollama pull`; unload/keep-alive
   behaviour is controlled by Ollama.
 - The weekly review runbook is local-only.
-- No document or company-knowledge ingestion; memory comes from turns you store and from runbook
-  notes.
+- No document or company-knowledge ingestion; memory comes from turns you store, runbook notes,
+  and optional read-only external vaults.
 
 ## 11. Troubleshooting
 
@@ -337,6 +382,7 @@ you prefer the module form, replace `agape` with `python -m agape_companion.cli`
 | Out-of-memory or very slow replies | VRAM below the ~8 GB class tested here | Use a smaller Ollama model and set the same `--model` and plugin `model`; expect different latency (untested here). |
 | Setup refuses the vault | `"vault_status": "invalid"` — the target is non-empty without a readable anchor | Pick a new empty `--vault-dir` for a fresh vault, or point at an existing valid vault. Setup never overwrites. |
 | Doctor warns about databases in the vault | `vault_no_databases` lists files | Move the SQLite files into the data root, then point `root` there. |
+| Doctor warns an external vault is missing/unreadable | `external_vaults` lists `exists`/`readable` | Optional: fix the path/permissions or remove that `--read-only-vault` / `readOnlyVaults` entry; local recall skips it meanwhile. |
 | Plugin sidecar fails to start | `agape doctor` with the same root/vault; is `python` the interpreter that can import `agape_companion`? | Install the package into that interpreter or keep the repo layout for default `repoSrc`; use `init: true` once for a fresh vault, then set it back to `false`. |
 | Cloud reply is a refusal / not configured | `DEEPSEEK_API_KEY` in the DSH process environment and all three caps set | Set the key and all three caps; without them local routing still works. |
 | Weekly review writes nothing | Is Ollama reachable and the model pulled? Is the plan for that date already present? | Fix the local stack; existing plans are never overwritten — choose another date or path. |

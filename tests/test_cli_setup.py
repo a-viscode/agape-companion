@@ -156,6 +156,30 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((expected_vault / "anchors" / "agape.md").is_file())
         self.assertTrue((self.root / "memory.sqlite3").is_file())
 
+    def test_setup_reports_read_only_vaults_without_writing_them(self) -> None:
+        first = self.tmp / "External_One"
+        second = self.tmp / "External_Two"
+        first.mkdir()
+        second.mkdir()
+        note = first / "note.md"
+        original = "# Note\n\nKeep me read-only.\n"
+        note.write_text(original, encoding="utf-8")
+        code, out, err = run_cli(
+            self.args(
+                "--read-only-vault", str(first),
+                "--read-only-vault", str(second),
+            )
+        )
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(
+            payload["read_only_vaults"],
+            [str(first.resolve()), str(second.resolve())],
+        )
+        self.assertEqual(note.read_text(encoding="utf-8"), original)
+        self.assertFalse((first / "memory.sqlite3").exists())
+        self.assertFalse(any(second.iterdir()))
+
     def test_setup_is_idempotent_and_preserves_notes(self) -> None:
         first_code, first_out, first_err = run_cli(self.args())
         self.assertEqual(first_code, 0, first_err)
@@ -539,8 +563,69 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("error:", err)
 
+    def test_doctor_reports_external_vaults_and_optional_missing_keeps_ready(self) -> None:
+        self.make_install()
+        good = self.tmp / "Good_External"
+        good.mkdir()
+        (good / "note.md").write_text("# Note\n\nExternal atlas.\n", encoding="utf-8")
+        missing = self.tmp / "Missing_External"
+        code, out, err = run_cli(
+            self.args(
+                "--read-only-vault", str(good),
+                "--read-only-vault", str(missing),
+            ),
+            opener=FakeOpener(TAGS),
+        )
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertIs(payload["ready"], True)
+        self.assertEqual(
+            payload["read_only_vaults"], [str(good.resolve()), str(missing.resolve())]
+        )
+        entries = payload["external_vaults"]
+        self.assertEqual(
+            [e["path"] for e in entries],
+            [str(good.resolve()), str(missing.resolve())],
+        )
+        self.assertEqual((entries[0]["exists"], entries[0]["readable"]), (True, True))
+        self.assertEqual((entries[1]["exists"], entries[1]["readable"]), (False, False))
+        check = self.checks(payload)["external_vaults"]
+        self.assertIs(check["ok"], False)
+        self.assertIs(check["optional"], True)
+        self.assertIn("Optional read-only vault", " ".join(payload["next_steps"]))
+        self.assertIn("Agape Companion", payload["next_steps"][-1])
+        self.assertFalse(missing.exists())
+
 
 class HelpTests(unittest.TestCase):
+    def test_parser_read_only_vault_flags_and_chat_cloud_opt_in(self) -> None:
+        parser = build_parser()
+        minimal = {
+            "init": [],
+            "setup": [],
+            "doctor": [],
+            "remember": ["--session", "s", "--role", "user", "--text", "hello"],
+            "recall": ["--query", "hello"],
+            "chat": ["--text", "hello"],
+            "weekly-review": ["--notes-file", "notes.txt"],
+        }
+        for command, extra in minimal.items():
+            with self.subTest(command=command):
+                args = parser.parse_args(
+                    [command, *extra, "--read-only-vault", "C:\\one", "--read-only-vault", "C:\\two"]
+                )
+                self.assertEqual(args.read_only_vaults, ["C:\\one", "C:\\two"])
+        self.assertIs(
+            parser.parse_args(["chat", "--text", "hello"]).allow_external_memory_to_cloud,
+            False,
+        )
+        self.assertIs(
+            parser.parse_args(
+                ["chat", "--text", "hello", "--allow-external-memory-to-cloud"]
+            ).allow_external_memory_to_cloud,
+            True,
+        )
+
     def test_parser_lists_setup_and_doctor_under_agape(self) -> None:
         parser = build_parser()
         self.assertEqual(parser.prog, "agape")

@@ -12,6 +12,8 @@ import { resolveConfig } from '../index.js'
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const srcDir = path.join(repoRoot, 'src')
 const SECRET = 'sk-test-very-secret-key-12345'
+const EXT_A = 'C:' + '\\tmp\\ext-vault-a'
+const EXT_B = 'C:' + '\\tmp\\ext-vault-b'
 
 // Fake sidecar spoken to over real pipes. `python -m agape_companion.sidecar ...`
 // is translated by the test spawn wrapper to `node fake-sidecar.mjs ...`.
@@ -118,6 +120,8 @@ test('buildSidecarArgs is deterministic and rejects partial caps', () => {
   const cfg = resolveConfig({
     root: 'C:\\tmp\\agape-vault',
     baseUrl: 'https://example.invalid/v1',
+    readOnlyVaults: [EXT_A, EXT_B],
+    allowExternalMemoryToCloud: true,
     sessionCap: 0.5,
     dayCap: 2,
     monthCap: 10,
@@ -136,6 +140,9 @@ test('buildSidecarArgs is deterministic and rejects partial caps', () => {
     '--month-cap', '10',
     '--currency', 'IDR',
     '--local-timeout', '420',
+    '--read-only-vault', 'C:\\tmp\\ext-vault-a',
+    '--read-only-vault', 'C:\\tmp\\ext-vault-b',
+    '--allow-external-memory-to-cloud',
     '--init',
   ])
   const minimal = resolveConfig({ root: 'C:\\tmp\\agape-vault' })
@@ -159,6 +166,27 @@ test('buildSidecarArgs is deterministic and rejects partial caps', () => {
     '--local-timeout', '450.5', '--vault-dir', 'C:\\tmp\\agape-vault',
   ])
   assert.equal(buildSidecarArgs(minimal).includes('--vault-dir'), false)
+  assert.equal(buildSidecarArgs(minimal).includes('--read-only-vault'), false)
+  assert.equal(buildSidecarArgs(minimal).includes('--allow-external-memory-to-cloud'), false)
+  const withExternal = resolveConfig({
+    root: 'C:\\tmp\\agape-vault',
+    readOnlyVaults: [EXT_A],
+  })
+  assert.deepEqual(buildSidecarArgs(withExternal).slice(-2), [
+    '--read-only-vault', 'C:\\tmp\\ext-vault-a',
+  ])
+  assert.throws(
+    () => buildSidecarArgs({ ...minimal, readOnlyVaults: EXT_A }),
+    (err) => err instanceof BridgeError && err.code === 'invalid_config',
+  )
+  assert.throws(
+    () => buildSidecarArgs({ ...minimal, readOnlyVaults: [''] }),
+    (err) => err instanceof BridgeError && err.code === 'invalid_config',
+  )
+  assert.throws(
+    () => buildSidecarArgs({ ...minimal, allowExternalMemoryToCloud: 'yes' }),
+    (err) => err instanceof BridgeError && err.code === 'invalid_config',
+  )
   assert.throws(
     () => buildSidecarArgs({ ...minimal, sessionCap: 0.5, dayCap: null, monthCap: null }),
     (err) => err instanceof BridgeError && err.code === 'invalid_config',

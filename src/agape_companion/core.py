@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +17,7 @@ from .memory import (
     DEFAULT_RECENT_TOKEN_BUDGET,
     MemoryHit,
     MemoryStore,
+    is_external_note_hit,
 )
 from .models import RunbookResult, Turn
 from .providers import LocalOllamaProvider
@@ -184,10 +185,17 @@ class Companion:
         *,
         template: str | Path | None = None,
         vault_dir: str | Path | None = None,
+        read_only_vaults: Sequence[str | Path] | None = None,
+        allow_external_memory_to_cloud: bool = False,
         **kwargs: Any,
     ) -> "Companion":
         """Create a fresh install and companion; refuses a non-empty vault."""
-        config = Config.for_install(data_dir, vault_dir=vault_dir)
+        config = Config.for_install(
+            data_dir,
+            vault_dir=vault_dir,
+            read_only_vaults=read_only_vaults,
+            allow_external_memory_to_cloud=allow_external_memory_to_cloud,
+        )
         Vault.init(config.vault_dir, template)
         return cls(config, **kwargs)
 
@@ -197,10 +205,20 @@ class Companion:
         data_dir: str | Path,
         *,
         vault_dir: str | Path | None = None,
+        read_only_vaults: Sequence[str | Path] | None = None,
+        allow_external_memory_to_cloud: bool = False,
         **kwargs: Any,
     ) -> "Companion":
         """Open an existing install under ``data_dir``."""
-        return cls(Config.for_install(data_dir, vault_dir=vault_dir), **kwargs)
+        return cls(
+            Config.for_install(
+                data_dir,
+                vault_dir=vault_dir,
+                read_only_vaults=read_only_vaults,
+                allow_external_memory_to_cloud=allow_external_memory_to_cloud,
+            ),
+            **kwargs,
+        )
 
     def system_prompt(self) -> str:
         """Return the system prompt built from the current vault anchor."""
@@ -270,7 +288,9 @@ class Companion:
         turn and never call a provider. Provider failures release a cloud hold.
         Context combines recent turns of the current session (prior turns only)
         with keyword recall hits; recall hits that duplicate a recent turn are
-        dropped so each turn appears once.
+        dropped so each turn appears once. On a cloud route, note hits from
+        external read-only vaults are excluded from both the prompt and
+        ``reply.memory`` unless ``Config.allow_external_memory_to_cloud`` is true.
         """
         if not isinstance(text, str) or not text.strip():
             raise ValueError("text must be a non-empty string")
@@ -311,19 +331,26 @@ class Companion:
                 hits.append(hit)
             elif hit.turn.turn_id != user_turn.turn_id and hit.turn.turn_id not in recent_ids:
                 hits.append(hit)
-        system = compose_system_prompt(
-            load_anchor(self.vault),
-            memory_context=_render_memory_context(hits, recent_turns=recent),
-        )
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": text},
-        ]
         decision: RouteDecision = self.thalamus.decide(
             text,
             session_id=session_id,
             estimated_cloud_cost=estimate,
         )
+        if decision.route == "cloud" and not self.config.allow_external_memory_to_cloud:
+            hits = [hit for hit in hits if not is_external_note_hit(hit)]
+        try:
+            system = compose_system_prompt(
+                load_anchor(self.vault),
+                memory_context=_render_memory_context(hits, recent_turns=recent),
+            )
+        except BaseException:
+            if decision.reservation_id is not None:
+                self._release_hold(decision.reservation_id)
+            raise
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": text},
+        ]
 
         if decision.route == "refuse":
             refusal = _refusal_text(decision.reason)

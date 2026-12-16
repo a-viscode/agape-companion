@@ -26,6 +26,8 @@ export const DEFAULT_ROOT = path.join(os.homedir(), '.agape-companion')
 export const DEFAULTS = Object.freeze({
   root: DEFAULT_ROOT,
   vaultDir: null,
+  readOnlyVaults: [],
+  allowExternalMemoryToCloud: false,
   python: 'python',
   host: 'http://localhost:11434',
   model: 'gemma4:e4b',
@@ -48,8 +50,10 @@ export class ConfigError extends Error {
 }
 
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
-const CONTROL_RE = /[\u0000-\u001f\u007f]/
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/
 const MAX_CONFIG_STRING = 4000
+const MAX_READ_ONLY_VAULTS = 16
+const MAX_READ_ONLY_VAULT_CHARS = 2000
 const MAX_TEXT_CHARS = 20000
 const MAX_SESSION_CHARS = 200
 const MAX_ROLE_CHARS = 32
@@ -129,6 +133,29 @@ function readLocalTimeout(source) {
   return value
 }
 
+function readReadOnlyVaults(source) {
+  if (!hasOwn(source, 'readOnlyVaults') || source.readOnlyVaults === undefined || source.readOnlyVaults === null) {
+    return []
+  }
+  const value = source.readOnlyVaults
+  if (!Array.isArray(value)) throw new ConfigError('readOnlyVaults must be an array of non-empty strings')
+  if (value.length > MAX_READ_ONLY_VAULTS) {
+    throw new ConfigError(`readOnlyVaults must contain at most ${MAX_READ_ONLY_VAULTS} entries`)
+  }
+  const vaults = []
+  for (const entry of value) {
+    if (typeof entry !== 'string') throw new ConfigError('readOnlyVaults entries must be strings')
+    if (entry.length > MAX_READ_ONLY_VAULT_CHARS) {
+      throw new ConfigError(`readOnlyVaults entries must be at most ${MAX_READ_ONLY_VAULT_CHARS} characters`)
+    }
+    if (CONTROL_RE.test(entry)) throw new ConfigError('readOnlyVaults entries must not contain control characters')
+    const trimmed = entry.trim()
+    if (trimmed === '') throw new ConfigError('readOnlyVaults entries must be non-empty strings')
+    vaults.push(path.resolve(trimmed))
+  }
+  return vaults
+}
+
 /**
  * Validate a plugin row's config and return a fresh, fully resolved object.
  * Unknown keys are ignored and never forwarded anywhere. Throws ConfigError.
@@ -142,6 +169,18 @@ export function resolveConfig(raw, options = {}) {
   const root = path.resolve(readConfigString(source, 'root', DEFAULTS.root))
   const vaultDirRaw = readConfigString(source, 'vaultDir', null, { optional: true, max: 2000 })
   const vaultDir = vaultDirRaw === null ? null : path.resolve(vaultDirRaw)
+  const readOnlyVaults = readReadOnlyVaults(source)
+  let allowExternalMemoryToCloud = DEFAULTS.allowExternalMemoryToCloud
+  if (
+    hasOwn(source, 'allowExternalMemoryToCloud')
+    && source.allowExternalMemoryToCloud !== undefined
+    && source.allowExternalMemoryToCloud !== null
+  ) {
+    if (typeof source.allowExternalMemoryToCloud !== 'boolean') {
+      throw new ConfigError('allowExternalMemoryToCloud must be a boolean')
+    }
+    allowExternalMemoryToCloud = source.allowExternalMemoryToCloud
+  }
   const python = readConfigString(source, 'python', DEFAULTS.python, { max: 2000 })
   const host = httpUrl(readConfigString(source, 'host', DEFAULTS.host), 'host')
   const model = readConfigString(source, 'model', DEFAULTS.model, { max: 256 })
@@ -169,6 +208,8 @@ export function resolveConfig(raw, options = {}) {
   return {
     root,
     vaultDir,
+    readOnlyVaults,
+    allowExternalMemoryToCloud,
     python,
     host,
     model,

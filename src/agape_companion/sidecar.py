@@ -338,6 +338,16 @@ class Sidecar:
             result["root"] = str(Path(db_path).parent)
         elif vault_dir is not None:
             result["root"] = str(Path(vault_dir).parent)
+        read_only_vaults = getattr(config, "read_only_vaults", ()) if config is not None else ()
+        try:
+            result["read_only_vaults"] = len(read_only_vaults)
+        except TypeError:
+            result["read_only_vaults"] = 0
+        result["allow_external_memory_to_cloud"] = bool(
+            getattr(config, "allow_external_memory_to_cloud", False)
+            if config is not None
+            else False
+        )
         return result
 
     def _remember(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -523,6 +533,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional vault directory outside --root (default ROOT/vault)",
     )
     parser.add_argument(
+        "--read-only-vault",
+        dest="read_only_vaults",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="optional read-only external vault to index for recall (repeatable; never written)",
+    )
+    parser.add_argument(
+        "--allow-external-memory-to-cloud",
+        action="store_true",
+        default=False,
+        help="allow read-only external-vault excerpts in cloud-routed prompts (default: excluded)",
+    )
+    parser.add_argument(
         "--local-timeout",
         type=float,
         default=None,
@@ -622,7 +646,13 @@ def _build_companion(
             currency=args.currency,
         )
     factory = Companion.init if args.init else Companion.open
-    return factory(args.root, vault_dir=args.vault_dir, **kwargs)
+    return factory(
+        args.root,
+        vault_dir=args.vault_dir,
+        read_only_vaults=args.read_only_vaults,
+        allow_external_memory_to_cloud=args.allow_external_memory_to_cloud,
+        **kwargs,
+    )
 
 
 def main(

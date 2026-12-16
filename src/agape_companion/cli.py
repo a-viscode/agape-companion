@@ -112,6 +112,36 @@ def _inspect_vault(vault_dir: Path) -> tuple[bool, str]:
     return True, "vault exists and anchors/agape.md is readable"
 
 
+def _inspect_external_vault(vault_dir: Path) -> dict[str, Any]:
+    """Report existence/readability of an optional read-only vault; never writes."""
+    if not vault_dir.exists():
+        return {
+            "exists": False,
+            "readable": False,
+            "detail": "external vault does not exist (optional; recall skips it)",
+        }
+    if not vault_dir.is_dir():
+        return {
+            "exists": True,
+            "readable": False,
+            "detail": "external vault path is not a directory (recall skips it)",
+        }
+    try:
+        with os.scandir(vault_dir) as entries:
+            next(entries, None)
+    except OSError as exc:
+        return {
+            "exists": True,
+            "readable": False,
+            "detail": _short_detail(f"external vault is not readable: {exc}"),
+        }
+    return {
+        "exists": True,
+        "readable": True,
+        "detail": "external vault exists and is readable (read-only)",
+    }
+
+
 def _data_dir_writable(root: Path) -> tuple[bool, str]:
     if not root.exists():
         return False, "data directory does not exist"
@@ -229,7 +259,9 @@ def _run_setup(
     subprocess_runner: Callable[..., Any] | None,
     which: Callable[[str], str | None] | None,
 ) -> int:
-    config = Config.for_install(args.root, vault_dir=args.vault_dir)
+    config = Config.for_install(
+        args.root, vault_dir=args.vault_dir, read_only_vaults=args.read_only_vaults
+    )
     vault_dir = config.vault_dir
     model = _validate_model(args.model)
     host = _validate_ollama_host(args.ollama_host)
@@ -238,6 +270,7 @@ def _run_setup(
         "command": "setup",
         "root": str(config.db_path.parent),
         "vault": str(vault_dir),
+        "read_only_vaults": [str(path) for path in config.read_only_vaults],
         "model": model,
         "ollama_host": host,
     }
@@ -335,7 +368,11 @@ def _run_setup(
         if pull["status"] != "pulled":
             next_steps.append(f"Start Ollama, then pull the model: ollama pull {model}")
         next_steps.append(
-            f'Verify the install: agape doctor --root "{config.db_path.parent}" --vault-dir "{vault_dir}" --model {model}'
+            f'Verify the install: agape doctor --root "{config.db_path.parent}" --vault-dir "{vault_dir}"'
+            + "".join(
+                f' --read-only-vault "{path}"' for path in config.read_only_vaults
+            )
+            + f" --model {model}"
         )
         next_steps.append(
             f'In DSH plugin config set root="{config.db_path.parent}" and vaultDir="{vault_dir}", then select the model Agape Companion.'
@@ -354,7 +391,9 @@ def _run_doctor(
     ollama_opener: Any,
     cloud_configured: bool,
 ) -> int:
-    config = Config.for_install(args.root, vault_dir=args.vault_dir)
+    config = Config.for_install(
+        args.root, vault_dir=args.vault_dir, read_only_vaults=args.read_only_vaults
+    )
     vault_dir = config.vault_dir
     model = _validate_model(args.model)
     host = _validate_ollama_host(args.ollama_host)
@@ -444,6 +483,27 @@ def _run_doctor(
         }
     )
 
+    external_vaults = [
+        {"path": str(path), **_inspect_external_vault(path)}
+        for path in config.read_only_vaults
+    ]
+    external_ok = all(
+        item["exists"] and item["readable"] for item in external_vaults
+    )
+    external_detail = (
+        "no external read-only vaults configured"
+        if not external_vaults
+        else "; ".join(f"{item['path']}: {item['detail']}" for item in external_vaults)
+    )
+    checks.append(
+        {
+            "name": "external_vaults",
+            "ok": external_ok,
+            "optional": True,
+            "detail": external_detail,
+        }
+    )
+
     by_name = {check["name"]: check for check in checks}
     ready = all(bool(by_name[name]["ok"]) for name in REQUIRED_DOCTOR_CHECKS)
     next_steps: list[str] = []
@@ -463,6 +523,16 @@ def _run_doctor(
         )
     if databases:
         next_steps.append("Move SQLite database files out of the vault into the data root.")
+    unavailable_external = [
+        item["path"]
+        for item in external_vaults
+        if not (item["exists"] and item["readable"])
+    ]
+    if unavailable_external:
+        next_steps.append(
+            "Optional read-only vault(s) unavailable or unreadable (recall skips them): "
+            + ", ".join(unavailable_external)
+        )
     if not reachable:
         next_steps.append(
             f"Install and start Ollama (https://ollama.com/download), then check {host}/api/tags responds."
@@ -480,6 +550,8 @@ def _run_doctor(
         "command": "doctor",
         "root": str(config.db_path.parent),
         "vault": str(vault_dir),
+        "read_only_vaults": [str(path) for path in config.read_only_vaults],
+        "external_vaults": external_vaults,
         "data_dir": str(config.db_path.parent),
         "model": model,
         "ollama_host": host,
@@ -548,16 +620,28 @@ def build_parser() -> argparse.ArgumentParser:
             help="optional vault directory outside the data root (default ROOT/vault)",
         )
 
+    def add_read_only_vaults(target: argparse.ArgumentParser) -> None:
+        target.add_argument(
+            "--read-only-vault",
+            dest="read_only_vaults",
+            action="append",
+            default=None,
+            metavar="PATH",
+            help="optional read-only external vault to index for recall (repeatable; never written)",
+        )
+
     init = sub.add_parser("init", help="create a fresh vault at ROOT/vault (or --vault-dir)")
     add_root(init)
     init.add_argument("--template", default=None, help="optional vault template directory")
     add_vault_dir(init)
+    add_read_only_vaults(init)
 
     setup = sub.add_parser(
         "setup", help="create or verify the vault + data layout and print JSON next steps"
     )
     add_root(setup)
     add_vault_dir(setup)
+    add_read_only_vaults(setup)
     setup.add_argument(
         "--model",
         default=DEFAULT_OLLAMA_MODEL,
@@ -579,6 +663,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_root(doctor)
     add_vault_dir(doctor)
+    add_read_only_vaults(doctor)
     doctor.add_argument(
         "--model",
         default=DEFAULT_OLLAMA_MODEL,
@@ -593,6 +678,7 @@ def build_parser() -> argparse.ArgumentParser:
     remember = sub.add_parser("remember", help="persist one conversation turn")
     add_root(remember)
     add_vault_dir(remember)
+    add_read_only_vaults(remember)
     remember.add_argument("--session", required=True)
     remember.add_argument("--role", required=True)
     remember.add_argument("--text", required=True)
@@ -600,6 +686,7 @@ def build_parser() -> argparse.ArgumentParser:
     recall = sub.add_parser("recall", help="keyword-recall turns and indexed notes")
     add_root(recall)
     add_vault_dir(recall)
+    add_read_only_vaults(recall)
     recall.add_argument("--query", required=True)
     recall.add_argument("--limit", type=int, default=10)
     recall.add_argument("--token-budget", type=int, default=800)
@@ -607,6 +694,13 @@ def build_parser() -> argparse.ArgumentParser:
     chat = sub.add_parser("chat", help="route and answer one user message")
     add_root(chat)
     add_vault_dir(chat)
+    add_read_only_vaults(chat)
+    chat.add_argument(
+        "--allow-external-memory-to-cloud",
+        action="store_true",
+        default=False,
+        help="allow read-only external-vault excerpts in cloud-routed prompts (default: excluded)",
+    )
     chat.add_argument("--session", default="default")
     chat.add_argument("--text", required=True)
     chat.add_argument("--estimated-cloud-cost", type=float, default=0.02)
@@ -628,6 +722,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_root(weekly)
     add_vault_dir(weekly)
+    add_read_only_vaults(weekly)
     weekly.add_argument("--notes-file", required=True)
     weekly.add_argument("--today", default=None, help="optional YYYY-MM-DD plan date")
     weekly.add_argument(
@@ -690,19 +785,29 @@ def main(
             )
         if args.command == "init":
             companion = Companion.init(
-                args.root, template=args.template, vault_dir=args.vault_dir
+                args.root,
+                template=args.template,
+                vault_dir=args.vault_dir,
+                read_only_vaults=args.read_only_vaults,
             )
             payload = {
                 "ok": True,
                 "root": str(companion.config.db_path.parent),
                 "vault": str(companion.config.vault_dir),
+                "read_only_vaults": [
+                    str(path) for path in companion.config.read_only_vaults
+                ],
                 "memory_db": str(companion.config.db_path),
                 "budget_db": str(companion.config.budget_path),
             }
             _emit(json.dumps(payload, ensure_ascii=False), out, secrets)
             return 0
         if args.command == "remember":
-            companion = Companion.open(args.root, vault_dir=args.vault_dir)
+            companion = Companion.open(
+                args.root,
+                vault_dir=args.vault_dir,
+                read_only_vaults=args.read_only_vaults,
+            )
             turn = companion.remember(args.session, args.role, args.text)
             _emit(
                 json.dumps(
@@ -720,7 +825,11 @@ def main(
             )
             return 0
         if args.command == "recall":
-            companion = Companion.open(args.root, vault_dir=args.vault_dir)
+            companion = Companion.open(
+                args.root,
+                vault_dir=args.vault_dir,
+                read_only_vaults=args.read_only_vaults,
+            )
             hits = companion.recall(
                 args.query, limit=args.limit, token_budget=args.token_budget
             )
@@ -746,6 +855,8 @@ def main(
             companion = Companion.open(
                 args.root,
                 vault_dir=args.vault_dir,
+                read_only_vaults=args.read_only_vaults,
+                allow_external_memory_to_cloud=args.allow_external_memory_to_cloud,
                 local_provider=local_provider,
                 local_timeout=args.local_timeout,
                 cloud_provider=cloud_provider,
@@ -770,6 +881,7 @@ def main(
             companion = Companion.open(
                 args.root,
                 vault_dir=args.vault_dir,
+                read_only_vaults=args.read_only_vaults,
                 local_provider=local_provider,
                 local_timeout=args.local_timeout,
             )

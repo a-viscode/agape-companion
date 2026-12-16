@@ -56,6 +56,8 @@ The plugin injects `llm` in addition to `tools` and registers provider **`agape`
 |---|---|---|
 | `root` | `~/.agape-companion` (from `os.homedir()`) | Install data directory (`memory.sqlite3`, `budget.sqlite3`). `apply()` never creates it; sidecar `--init` does. When overriding, use an **absolute path** (e.g. `/home/you/agape-data` or `C:\Users\you\agape-data`): `root` is resolved with `path.resolve()` against the DSH process cwd, not the repo. |
 | `vaultDir` | unset (`null`) | Optional separate Obsidian vault path (`--vault-dir`). Unset keeps `<root>/vault`. When set, use an **absolute path** (e.g. `/home/you/agape-vault` or `C:\Users\you\agape-vault`) for the same reason. |
+| `readOnlyVaults` | `[]` | Optional array of up to 16 vault paths (`--read-only-vault` repeated; each entry is trimmed, non-empty, at most 2000 characters, no control characters; resolved with `path.resolve()`). Indexed read-only for recall with `external:<label>/...` provenance. Never written. External `00_Anchors`, `05_Budget_Logbook`, hidden components and symlink escapes are excluded. |
+| `allowExternalMemoryToCloud` | `false` | Boolean. When `false` (default), external-vault hits are omitted from cloud-routed prompts and from that reply's `memory`; local routes include them. `true` forwards `--allow-external-memory-to-cloud` and opts in to sending external excerpts to the cloud provider. |
 | `python` | `python` | Executable name/path (no shell). Must be an interpreter that can run the package: the one installed with `pip install .`, or one that can import `agape_companion` through `repoSrc`. |
 | `host` | `http://localhost:11434` | Ollama URL passed to `--host`. |
 | `model` | `gemma4:e4b` | Local Ollama model (`--model`). |
@@ -68,18 +70,24 @@ The plugin injects `llm` in addition to `tools` and registers provider **`agape`
 | `init` | `false` | Pass `--init` to create a fresh vault; refuses a non-empty vault (one-shot — set back to `false` after first run). |
 | `repoSrc` | `<plugin>/../src` | Python source dir on `PYTHONPATH`; relative values resolve from the plugin folder. The default resolves to this repo's `src` when the plugin is linked/installed from this repo. If the plugin folder is copied elsewhere, set `repoSrc` to the absolute path of this repo's `src` folder. |
 
-`root` and `vaultDir` are resolved with `path.resolve()` against the DSH process's working directory,
-not this repo: use absolute paths for both when overriding them, or leave them unset for the
-portable defaults above.
-
 Cloud escalation requires `DEEPSEEK_API_KEY` in the DSH process environment **and** all three caps; without
 them the sidecar still serves local routing and `/spend` reports `configured: false`.
+
+External vault access is read-only: Agape writes only its own `vaultDir` and data root. The sidecar `ping`
+result includes `read_only_vaults` as a count and `allow_external_memory_to_cloud` as a boolean (not external paths).
+
+`root`, `vaultDir` and `readOnlyVaults` are resolved with `path.resolve()` against the DSH process's
+working directory, not this repo: use **absolute paths** for all three when overriding them (e.g.
+`/home/you/agape-data`, `/home/you/agape-vault`, `/home/you/reference-vault`), or leave them unset
+for the portable defaults (`~/.agape-companion`, `<root>/vault`, `[]`). `repoSrc` defaults to
+`<plugin>/../src`; if the plugin folder is copied elsewhere, set `repoSrc` to the absolute path of
+this repo's `src` folder. `python` must be an interpreter that can run the package.
 
 ## Install
 
 Install the `plugin/` directory with DSH's plugin manager (`install_bundle` target `<repo>/plugin`,
-or **Plugins → Add plugin**). Do not copy files into the profile. Then start a new session with Ollama running
-for `agape_chat`; verify `agape_status` first.
+or **Plugins → Add plugin**). Do not copy files into the profile. Then start a new session with Ollama running for
+`agape_chat`; verify `agape_status` first.
 
 ## Protocol notes
 
