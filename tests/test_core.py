@@ -171,6 +171,7 @@ class CompanionTests(CoreTestBase):
         self.assertEqual(reply.provider, "ollama")
         self.assertEqual(reply.model, "fake-model")
         self.assertEqual(reply.text, "Local careful reply.")
+        self.assertEqual(reply.cost, 0.0)
         self.assertIsNone(reply.reservation_id)
         self.assertEqual(len(self.local.calls), 1)
         self.assertEqual(self.cloud.calls, [])
@@ -209,10 +210,12 @@ class CompanionTests(CoreTestBase):
         self.assertEqual(reply.route, "cloud")
         self.assertEqual(reply.provider, "deepseek")
         self.assertEqual(reply.model, "deepseek-chat")
+        self.assertAlmostEqual(reply.cost, 0.2)
         self.assertIsNotNone(reply.reservation_id)
         self.assertEqual(len(self.cloud.calls), 1)
         self.assertEqual(self.local.calls, [])
         self.assertAlmostEqual(companion.budget.spend("cloud-1").session, 0.2)
+        self.assertAlmostEqual(reply.cost, companion.budget.spend("cloud-1").session)
         with self.assertRaises(ReservationError):
             companion.budget.release(reply.reservation_id)  # type: ignore[arg-type]
 
@@ -225,7 +228,34 @@ class CompanionTests(CoreTestBase):
             actual_cost=0.03,
         )
         self.assertEqual(reply.route, "cloud")
+        self.assertAlmostEqual(reply.cost, 0.03)
         self.assertAlmostEqual(companion.budget.spend("cloud-1").session, 0.03)
+        self.assertAlmostEqual(reply.cost, companion.budget.spend("cloud-1").session)
+        self.assertAlmostEqual(companion.budget.spend("cloud-1").month, 0.03)
+
+    def test_local_reports_zero_cost_even_when_cloud_estimate_and_actual_are_given(self) -> None:
+        companion = self.make()
+        reply = companion.respond(
+            "Hello there, how are you?",
+            session_id="s1",
+            estimated_cloud_cost=0.2,
+            actual_cost=0.03,
+        )
+        self.assertEqual(reply.route, "local")
+        self.assertEqual(reply.cost, 0.0)
+        self.assertEqual(companion.budget.spend("s1").session, 0.0)
+
+    def test_cloud_actual_zero_cost_settles_zero_and_reports_zero(self) -> None:
+        companion = self.make()
+        reply = companion.respond(
+            "Please debug this algorithm.",
+            session_id="cloud-zero",
+            estimated_cloud_cost=0.2,
+            actual_cost=0.0,
+        )
+        self.assertEqual(reply.route, "cloud")
+        self.assertEqual(reply.cost, 0.0)
+        self.assertEqual(companion.budget.spend("cloud-zero").session, 0.0)
 
     def test_over_cap_refuses_with_zero_provider_calls_and_persists_refusal(self) -> None:
         companion = self.make(session_cap=0.01, day_cap=1.0, month_cap=1.0)
@@ -235,6 +265,7 @@ class CompanionTests(CoreTestBase):
             estimated_cloud_cost=0.02,
         )
         self.assertEqual(reply.route, "refuse")
+        self.assertEqual(reply.cost, 0.0)
         self.assertIsNone(reply.provider)
         self.assertIsNone(reply.model)
         self.assertIn("session cap", reply.reason)
@@ -260,6 +291,7 @@ class CompanionTests(CoreTestBase):
             "Please debug this algorithm.", session_id="s1", estimated_cloud_cost=0.02
         )
         self.assertEqual(reply.route, "refuse")
+        self.assertEqual(reply.cost, 0.0)
         self.assertIsNone(reply.provider)
         self.assertIsNone(reply.model)
         self.assertIsNone(reply.reservation_id)

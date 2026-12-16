@@ -46,6 +46,7 @@ class CompanionReply:
     reason: str
     reservation_id: str | None
     memory: tuple[MemoryHit, ...] = ()
+    cost: float = 0.0
 
 
 def _number(value: Any, name: str, *, positive: bool) -> float:
@@ -286,6 +287,8 @@ class Companion:
         ``actual_cost`` when supplied; otherwise it settles at the reserved
         estimate because no pricing table exists yet. Refusals persist an assistant
         turn and never call a provider. Provider failures release a cloud hold.
+        ``reply.cost`` is the amount actually settled (0.0 for local and refusal
+        routes).
         Context combines recent turns of the current session (prior turns only)
         with keyword recall hits; recall hits that duplicate a recent turn are
         dropped so each turn appears once. On a cloud route, note hits from
@@ -363,6 +366,7 @@ class Companion:
                 reason=decision.reason,
                 reservation_id=None,
                 memory=tuple(hits),
+                cost=0.0,
             )
 
         reservation_id = decision.reservation_id
@@ -393,6 +397,7 @@ class Companion:
                     ) from release_exc
             raise
 
+        settled_cost = 0.0
         if reservation_id is not None:
             if self.budget is None:
                 raise CompanionError(
@@ -400,6 +405,7 @@ class Companion:
                 )
             settle_cost = estimate if actual is None else actual
             self.budget.settle(reservation_id, settle_cost, now=self._now())
+            settled_cost = settle_cost
 
         self.remember(session_id, "assistant", response.text)
         return CompanionReply(
@@ -410,6 +416,7 @@ class Companion:
             reason=decision.reason,
             reservation_id=reservation_id,
             memory=tuple(hits),
+            cost=settled_cost,
         )
 
     def run_weekly_review(

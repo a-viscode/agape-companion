@@ -303,6 +303,8 @@ test('agape_chat forwards only allow-listed fields and renders the route', async
     reason: 'local default',
     reservation_id: null,
     memory: [],
+    cost: 0.0123,
+    currency: 'CNY',
   }
   const { tools, bridge } = setupTools(() => reply)
   const chat = tools.get('agape_chat')
@@ -321,6 +323,7 @@ test('agape_chat forwards only allow-listed fields and renders the route', async
   assert.match(rendered, /Hello, friend\./)
   assert.match(rendered, /route: local/)
   assert.match(rendered, /provider: ollama \/ gemma4:e4b/)
+  assert.match(rendered, /cost: ¥0\.0123/)
   await chat.execute({ text: 'again' })
   assert.deepEqual(bridge.calls[1].params, { text: 'again', session_id: 'default' })
 })
@@ -334,6 +337,8 @@ test('agape_chat keeps route refuse as ok:true and render calls it out', async (
     reason: 'session cap reached',
     reservation_id: null,
     memory: [],
+    cost: 0,
+    currency: 'CNY',
   }))
   const chat = tools.get('agape_chat')
   const result = await chat.execute({ text: 'phone a friend' })
@@ -342,6 +347,33 @@ test('agape_chat keeps route refuse as ok:true and render calls it out', async (
   const rendered = chat.output.render({}, result)[0].text
   assert.match(rendered, /route: refuse/)
   assert.match(rendered, /reason: session cap reached/)
+  assert.match(rendered, /cost: ¥0\.00/)
+})
+
+test('renderChat includes cost only when cost and currency are valid', async () => {
+  const base = { text: 'Cost check', route: 'local', provider: 'ollama', model: 'm', reason: '', memory: [] }
+  const invalid = [
+    {},
+    { cost: 0.5 },
+    { currency: 'CNY' },
+    { cost: Number.NaN, currency: 'CNY' },
+    { cost: -0.1, currency: 'CNY' },
+    { cost: '0.5', currency: 'CNY' },
+    { cost: 0.5, currency: '   ' },
+  ]
+  for (const extra of invalid) {
+    const { tools } = setupTools(() => ({ ...base, ...extra }))
+    const result = await tools.get('agape_chat').execute({ text: 'hi' })
+    assert.equal(result.ok, true)
+    const rendered = tools.get('agape_chat').output.render({}, result)[0].text
+    assert.equal(rendered.includes('cost:'), false)
+  }
+  const { tools } = setupTools(() => ({ ...base, cost: 0.0123, currency: 'USD' }))
+  const result = await tools.get('agape_chat').execute({ text: 'hi' })
+  assert.match(
+    tools.get('agape_chat').output.render({}, result)[0].text,
+    /\[route: local · provider: ollama \/ m · memory hits: 0 · cost: \$0\.0123\]$/,
+  )
 })
 
 test('agape_recall forwards optional bounds, returns hits and renders provenance', async () => {

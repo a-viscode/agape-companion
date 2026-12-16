@@ -14,7 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BridgeError, createBridge } from './bridge.js'
-import { registerLlmProvider } from './llm.js'
+import { formatReplyCost, registerLlmProvider } from './llm.js'
 
 export const inject = ['tools', 'llm']
 
@@ -450,6 +450,8 @@ const CHAT_OUTPUT = {
         reason: { type: 'string' },
         reservation_id: NULLABLE_STRING,
         memory: { type: 'array', items: HIT_SCHEMA },
+        cost: { type: 'number' },
+        currency: { type: 'string' },
       },
     },
     ...ERROR_SCHEMA,
@@ -644,6 +646,8 @@ export function renderChat(_args, value) {
   }
   if (typeof reply.reason === 'string' && reply.reason.length > 0) meta.push(`reason: ${reply.reason}`)
   if (Array.isArray(reply.memory)) meta.push(`memory hits: ${reply.memory.length}`)
+  const cost = formatReplyCost(reply.cost, reply.currency)
+  if (cost) meta.push(`cost: ${cost}`)
   return textBlocks(`${typeof reply.text === 'string' ? reply.text : ''}\n\n[${meta.join(' · ')}]`)
 }
 

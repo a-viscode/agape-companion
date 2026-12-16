@@ -190,6 +190,60 @@ export function estimateTokens(text) {
   return Math.ceil([...text].length / 4)
 }
 
+const REPLY_ROUTES = new Set(['local', 'cloud', 'refuse'])
+
+function compactField(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+}
+
+function isExternalNote(hit) {
+  if (!hit || typeof hit !== 'object' || hit.kind !== 'note') return false
+  if (typeof hit.source === 'string' && hit.source.startsWith('external:')) return true
+  const ref = hit.source_ref
+  return Boolean(ref && typeof ref === 'object' && typeof ref.path === 'string' && ref.path.startsWith('external:'))
+}
+
+/**
+ * Format a reported reply cost as one compact segment, or '' when cost or
+ * currency is missing/invalid. Never invents an amount or currency.
+ */
+export function formatReplyCost(cost, currency) {
+  if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) return ''
+  if (typeof currency !== 'string' || currency.trim().length === 0) return ''
+  const code = currency.trim().toUpperCase()
+  const symbol = code === 'CNY' || code === 'RMB' ? '¥' : code === 'USD' ? '$' : code === 'EUR' ? '€' : null
+  const amount = cost === 0
+    ? '0.00'
+    : cost.toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1')
+  return symbol ? `${symbol}${amount}` : `${amount} ${code}`
+}
+
+/**
+ * Italic status footer for routed Agape replies. Returns '' for a missing or
+ * unknown route (including DSH title-generation replies, which carry no route).
+ */
+export function formatReplyStatus(reply) {
+  if (!reply || typeof reply !== 'object' || !REPLY_ROUTES.has(reply.route)) return ''
+  const parts = [reply.route]
+  if (reply.route === 'refuse') {
+    parts.push('cloud not called')
+  } else {
+    const provider = compactField(reply.provider)
+    const model = compactField(reply.model)
+    if (provider && model) parts.push(`${provider} / ${model}`)
+    else if (provider) parts.push(provider)
+    else if (model) parts.push(model)
+  }
+  if (Array.isArray(reply.memory)) {
+    const external = reply.memory.filter(isExternalNote).length
+    const count = `${reply.memory.length} ${reply.memory.length === 1 ? 'memory' : 'memories'}`
+    parts.push(external > 0 ? `${count} (${external} external)` : count)
+  }
+  const cost = formatReplyCost(reply.cost, reply.currency)
+  if (cost) parts.push(cost)
+  return `*— ${parts.join(' · ')}*`
+}
+
 /** Error carrying the LlmFailure facts the installed runtime normalizes (own `code` + `failure`). */
 function failureError(message, code) {
   const error = new Error(message)
@@ -236,10 +290,13 @@ function mapBridgeFailure(error, signal) {
 /**
  * Translate one sidecar chat reply into the DSH StreamChunk protocol:
  * block-start, one text-delta with the complete reply, block-end, usage, finish(stop).
- * Usage is approximate (see estimateTokens) because the sidecar reports no token counts.
+ * Routed replies append the italic status footer to the displayed text only.
+ * Usage is approximate (see estimateTokens) and counts displayed text, including
+ * that footer; the sidecar reports no token counts.
  */
 export function replyChunks(reply, inputText) {
-  const text = reply.text
+  const status = formatReplyStatus(reply)
+  const text = status ? `${reply.text}\n\n${status}` : reply.text
   const inputTokens = estimateTokens(inputText)
   const outputTokens = estimateTokens(text)
   return [

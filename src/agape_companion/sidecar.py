@@ -176,7 +176,7 @@ def _hit_to_json(hit: MemoryHit) -> dict[str, Any]:
     return data
 
 
-def _reply_to_json(reply: Any) -> dict[str, Any]:
+def _reply_to_json(reply: Any, currency: str = DEFAULT_CURRENCY) -> dict[str, Any]:
     return {
         "text": reply.text,
         "route": reply.route,
@@ -185,6 +185,8 @@ def _reply_to_json(reply: Any) -> dict[str, Any]:
         "reason": reply.reason,
         "reservation_id": reply.reservation_id,
         "memory": [_hit_to_json(hit) for hit in reply.memory],
+        "cost": float(reply.cost),
+        "currency": currency,
     }
 
 
@@ -381,7 +383,11 @@ class Sidecar:
             limit=limit,
             token_budget=token_budget,
         )
-        return _reply_to_json(reply)
+        currency = (
+            getattr(getattr(self.companion, "budget", None), "currency", None)
+            or DEFAULT_CURRENCY
+        )
+        return _reply_to_json(reply, currency)
 
     def _weekly_review(self, params: dict[str, Any]) -> dict[str, Any]:
         notes = _require_str(params, "notes")

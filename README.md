@@ -126,6 +126,20 @@ this repo that resolves to this repo's `src`. If the plugin folder is copied els
 `/model`, and check `agape_status` before your first chat. The full config table is in
 [plugin/README.md](plugin/README.md) and [docs/SETUP.md](docs/SETUP.md).
 
+Each Agape-model conversation reply ends with a compact italic status footer rendered by the DSH
+adapter, for example `*— local · ollama / gemma4:e4b · 4 memories · ¥0.00*`. It shows the route
+first, then `provider / model` when available (a refusal shows `cloud not called`, never the raw
+routing reason), the number of recalled memories (recent turns and notes; `1 memory` singular,
+plus `(M external)` when external-vault notes are included), then the reported reply cost in the
+budget currency. Cost is formatted from `reply.cost` + `reply.currency` (`CNY`/`RMB` → `¥`,
+`USD` → `$`, `EUR` → `€`, otherwise `<amount> <CUR>`; up to 6 decimals, at least 2) and the cost
+segment is omitted when either is missing or invalid. Local and refusal replies report `0.00`; a
+cloud reply reports the amount actually settled (the supplied actual cost, otherwise the reserved
+estimate). The footer is adapter presentation only: the sidecar persists the clean `reply.text` in
+Agape memory, so the footer is not stored; DSH title generation carries no route and receives no
+footer. The `agape_chat` tool's metadata bracket includes `cost: <formatted>` when present, and
+displayed usage counts the footer text.
+
 ## Sidecar (JSON lines)
 
 ```text
@@ -143,6 +157,9 @@ flags and error codes.
 The sidecar also accepts repeatable `--read-only-vault PATH` and `--allow-external-memory-to-cloud`.
 `ping` reports `root` as the data root, `vault` as the actual own-vault path, `read_only_vaults` as
 a count, and `allow_external_memory_to_cloud` as a boolean (not external paths).
+The `chat` reply JSON includes `cost` (a number) and `currency` (the budget currency, `CNY` by
+default): local and refusal replies report `0.0`, while a cloud reply reports the amount actually
+settled (the supplied actual cost, otherwise the reserved estimate).
 
 ## Tests
 
@@ -167,6 +184,11 @@ packages. Both run from the repository root.
   environment and all three caps (`--session-cap`, `--day-cap`, `--month-cap`; plugin `sessionCap`,
   `dayCap`, `monthCap`). Requests are refused fail-closed when the key is absent or any cap is
   missing or exhausted. Spend is recorded under the data root.
+- **Reported cost is the sidecar's number.** The reply footer and the `agape_chat` metadata show
+  `reply.cost` in `reply.currency`; they are display values from the sidecar, not a live balance
+  readout. A cloud reply's cost is the settled amount (actual cost when supplied, otherwise the
+  reserved estimate); local and refusal replies are `0.00`. Missing or invalid values omit the
+  cost segment rather than showing a guess. The footer itself is not stored in Agape memory.
 - **Vault isolation.** Each install gets its own vault; the core writes only that vault and the data
   root and ships with an empty template. Vaults configured as read-only are indexed for recall but
   never written; missing or unreadable ones are skipped. Keep SQLite files out of the vault.

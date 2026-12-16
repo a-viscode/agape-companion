@@ -19,7 +19,10 @@ import {
   deriveSessionId,
   estimateTokens,
   extractLatestUserText,
+  formatReplyCost,
+  formatReplyStatus,
   registerLlmProvider,
+  replyChunks,
   stripSystemReminders,
 } from '../llm.js'
 
@@ -191,6 +194,8 @@ test('stream forwards only {text, session_id} to sidecar chat and yields protoco
     reason: 'simple',
     reservation_id: null,
     memory: [],
+    cost: 0,
+    currency: 'CNY',
   }
   const { adapter, bridge, cfg } = makeAdapter(() => reply)
   const options = baseOptions()
@@ -202,14 +207,16 @@ test('stream forwards only {text, session_id} to sidecar chat and yields protoco
   assert.deepEqual(Object.keys(call.params).sort(), ['session_id', 'text'])
   assert.equal(call.options.timeoutMs, cfg.timeoutMs)
   assert.equal(call.options.signal, options.signal)
+  const displayed = 'Hello from Agape.\n\n*— local · ollama / gemma4:e4b · 0 memories · ¥0.00*'
   const inputTokens = estimateTokens('latest \nquestion')
-  const outputTokens = estimateTokens('Hello from Agape.')
+  const outputTokens = estimateTokens(displayed)
   assert.equal(inputTokens, Math.ceil([...'latest \nquestion'].length / 4))
-  assert.equal(outputTokens, 5)
+  assert.equal(outputTokens, estimateTokens(displayed))
+  assert.ok(outputTokens > estimateTokens('Hello from Agape.'))
   assert.deepEqual(chunks, [
     { type: 'block-start', index: 0, blockType: 'text' },
-    { type: 'text-delta', index: 0, text: 'Hello from Agape.' },
-    { type: 'block-end', index: 0, block: { type: 'text', text: 'Hello from Agape.' } },
+    { type: 'text-delta', index: 0, text: displayed },
+    { type: 'block-end', index: 0, block: { type: 'text', text: displayed } },
     { type: 'usage', usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens } },
     { type: 'finish', reason: { kind: 'stop' } },
   ])
@@ -221,15 +228,142 @@ test('stream forwards only {text, session_id} to sidecar chat and yields protoco
 for (const route of ['local', 'cloud', 'refuse']) {
   test(`route "${route}" reply is emitted as assistant text with a stop finish`, async () => {
     const reply = { text: `reply-${route}`, route, provider: route === 'cloud' ? 'deepseek' : 'ollama', model: 'm', reason: 'r' }
+    const displayed = `${reply.text}\n\n${formatReplyStatus(reply)}`
     const { adapter } = makeAdapter(() => reply)
     const chunks = await collect(adapter.stream(baseOptions()))
-    assert.equal(chunks.find((chunk) => chunk.type === 'text-delta').text, reply.text)
-    assert.deepEqual(chunks.find((chunk) => chunk.type === 'block-end').block, { type: 'text', text: reply.text })
+    assert.equal(chunks.find((chunk) => chunk.type === 'text-delta').text, displayed)
+    assert.deepEqual(chunks.find((chunk) => chunk.type === 'block-end').block, { type: 'text', text: displayed })
     assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'stop' } })
     assert.equal(chunks.at(-2).type, 'usage')
-    assert.equal(chunks.at(-2).usage.outputTokens, estimateTokens(reply.text))
+    assert.equal(chunks.at(-2).usage.outputTokens, estimateTokens(displayed))
   })
 }
+
+test('formatReplyCost formats known and unknown currencies and rejects invalid input', () => {
+  assert.equal(formatReplyCost(0, 'CNY'), '¥0.00')
+  assert.equal(formatReplyCost(0, 'RMB'), '¥0.00')
+  assert.equal(formatReplyCost(0.0123, 'USD'), '$0.0123')
+  assert.equal(formatReplyCost(0.5, 'EUR'), '€0.50')
+  assert.equal(formatReplyCost(0.0123456, 'EUR'), '€0.012346')
+  assert.equal(formatReplyCost(0.5, 'GBP'), '0.50 GBP')
+  assert.equal(formatReplyCost(0.5, '  cny '), '¥0.50')
+  const invalid = [
+    [undefined, 'CNY'], [null, 'CNY'], ['0.5', 'CNY'], [Number.NaN, 'CNY'],
+    [Infinity, 'CNY'], [-0.01, 'CNY'], [0.5, ''], [0.5, '   '], [0.5, null], [0.5, 42],
+  ]
+  for (const [cost, currency] of invalid) {
+    assert.equal(formatReplyCost(cost, currency), '', JSON.stringify([cost, currency]))
+  }
+})
+
+test('local, cloud and refuse footers use the compact route-first format', () => {
+  const externalByRef = { kind: 'note', source: 'notes/a.md', source_ref: { path: 'external:Vault/a.md' } }
+  const local = formatReplyStatus({
+    text: 'body',
+    route: 'local',
+    provider: 'ollama',
+    model: 'gemma4:e4b',
+    reason: 'secret/path/reason',
+    memory: [
+      { kind: 'turn', source: 'turn:1' },
+      { kind: 'note', source: 'notes/own.md' },
+      externalByRef,
+      { kind: 'note', source: 'external:Vault/b.md' },
+      { kind: 'turn', source: 'external: not a note' },
+    ],
+    cost: 0,
+    currency: 'CNY',
+  })
+  assert.equal(local, '*— local · ollama / gemma4:e4b · 5 memories (2 external) · ¥0.00*')
+  assert.equal(local.includes('secret/path/reason'), false)
+  assert.equal(formatReplyStatus({
+    text: 'body',
+    route: 'cloud',
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+    memory: [externalByRef],
+    cost: 0.0123,
+    currency: 'USD',
+  }), '*— cloud · deepseek / deepseek-chat · 1 memory (1 external) · $0.0123*')
+  assert.equal(formatReplyStatus({
+    text: 'body',
+    route: 'refuse',
+    provider: 'ollama',
+    model: 'ignored-model',
+    reason: 'raw/path/reason',
+    memory: [],
+    cost: 0,
+    currency: 'CNY',
+  }), '*— refuse · cloud not called · 0 memories · ¥0.00*')
+  assert.equal(formatReplyStatus({ route: 'local', provider: 'only-provider' }), '*— local · only-provider*')
+  assert.equal(formatReplyStatus({ route: 'local', model: 'only-model' }), '*— local · only-model*')
+  assert.equal(formatReplyStatus({ route: 'local' }), '*— local*')
+})
+
+test('replyChunks footers only routed replies and estimates displayed text', () => {
+  const body = 'Body text.'
+  const displayed = `${body}\n\n*— cloud · deepseek / deepseek-chat · 0 memories · €0.50*`
+  const chunks = replyChunks({
+    text: body,
+    route: 'cloud',
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+    memory: [],
+    cost: 0.5,
+    currency: 'EUR',
+  }, 'hello')
+  assert.equal(chunks[1].text, displayed)
+  assert.deepEqual(chunks[2].block, { type: 'text', text: displayed })
+  const usage = chunks.find((chunk) => chunk.type === 'usage').usage
+  assert.equal(usage.outputTokens, estimateTokens(displayed))
+  assert.ok(usage.outputTokens > estimateTokens(body))
+  assert.equal(usage.totalTokens, usage.inputTokens + usage.outputTokens)
+
+  const titleChunks = replyChunks({ text: 'Agape conversation' }, 'ignored prompt')
+  assert.equal(titleChunks[1].text, 'Agape conversation')
+  assert.deepEqual(titleChunks[2].block, { type: 'text', text: 'Agape conversation' })
+  assert.equal(titleChunks[3].usage.outputTokens, estimateTokens('Agape conversation'))
+  for (const reply of [{ text: 'plain' }, { text: 'plain', route: 'other' }]) {
+    const plain = replyChunks(reply, 'q')
+    assert.equal(plain[1].text, 'plain')
+    assert.deepEqual(plain[2].block, { type: 'text', text: 'plain' })
+  }
+  assert.equal(formatReplyStatus(null), '')
+  assert.equal(formatReplyStatus({ text: 'title' }), '')
+  assert.equal(formatReplyStatus({ text: 'title', route: 'session-title' }), '')
+})
+
+test('missing or malformed optional reply fields never throw and omit unavailable segments', () => {
+  const weird = {
+    text: 'Safe body.',
+    route: 'local',
+    provider: { broken: true },
+    model: 42,
+    reason: { raw: true },
+    memory: 'not-an-array',
+    cost: '0.5',
+    currency: {},
+  }
+  const chunks = replyChunks(weird, 'q')
+  assert.equal(chunks[1].text, 'Safe body.\n\n*— local*')
+  assert.deepEqual(chunks[2].block, { type: 'text', text: 'Safe body.\n\n*— local*' })
+  const malformedHits = {
+    text: 'Hits.',
+    route: 'local',
+    memory: [
+      null,
+      5,
+      { kind: 'note', source: 7, source_ref: 'bad' },
+      { kind: 'note', source: 'external:Vault/c.md', source_ref: null },
+    ],
+    cost: 0,
+    currency: 'CNY',
+  }
+  assert.equal(
+    replyChunks(malformedHits, 'q')[1].text,
+    'Hits.\n\n*— local · 4 memories (1 external) · ¥0.00*',
+  )
+})
 
 // ---------------------------------------------------------------------------
 // Session ids
@@ -561,7 +695,10 @@ test('a trailing system-reminder-only user message is skipped; the real human pr
   for (const leaked of ['system-reminder', 'Time sampled', 'Browser time zone', 'DSH SECRET SYSTEM PROMPT']) {
     assert.equal(wire.includes(leaked), false, leaked)
   }
-  assert.equal(chunks.find((chunk) => chunk.type === 'text-delta').text, 'Hello human.')
+  assert.equal(
+    chunks.find((chunk) => chunk.type === 'text-delta').text,
+    'Hello human.\n\n*— local*',
+  )
   assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'stop' } })
 })
 
@@ -707,6 +844,9 @@ test('ordinary conversation (purpose undefined) still routes to sidecar chat', a
   const chunks = await collect(adapter.stream(options))
   assert.equal(bridge.calls.length, 1)
   assert.equal(bridge.calls[0].method, 'chat')
-  assert.equal(chunks.find((chunk) => chunk.type === 'text-delta').text, 'Ordinary reply')
+  assert.equal(
+    chunks.find((chunk) => chunk.type === 'text-delta').text,
+    'Ordinary reply\n\n*— local*',
+  )
   assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'stop' } })
 })

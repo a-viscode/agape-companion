@@ -281,6 +281,22 @@ message and a stable session id are sent to the sidecar; the sidecar owns the an
 routing, and persistence. The reply arrives as one complete text block (no streaming), and tools
 are not forwarded in this mode.
 
+The displayed reply ends with a compact italic status footer, for example
+`*— cloud · deepseek / deepseek-chat · 4 memories (1 external) · ¥0.0123*`. Route comes first; a
+refusal shows `refuse · cloud not called` instead of provider/model, and the raw routing reason is
+never shown. The provider/model part uses whichever of the two exists. The memory count is
+`reply.memory.length` (recalled recent turns and vault notes; `1 memory` singular; hits from
+external-vault notes add `(M external)`). Cost comes from the sidecar's `reply.cost` and
+`reply.currency` and is omitted if either is missing or invalid: `CNY`/`RMB` render as `¥`,
+`USD` as `$`, `EUR` as `€`, otherwise `<amount> <CUR>`, with up to 6 decimals and at least 2.
+Local and refusal replies report `0.00`; a cloud reply reports the amount actually settled (the
+supplied actual cost, otherwise the reserved estimate). The sidecar `chat` reply JSON includes
+`cost` and `currency` (the budget currency, `CNY` by default) with those same semantics. The
+footer is presentation only, added by the DSH adapter: it is not stored in Agape memory (the
+sidecar persists the clean `reply.text`), and DSH title generation carries no route and receives
+no footer. The `agape_chat` tool display includes the same cost in its metadata bracket when
+present, and displayed usage counts the footer text.
+
 ## 8. CLI quickstart
 
 ```text

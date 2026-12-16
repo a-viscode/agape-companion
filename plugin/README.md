@@ -34,8 +34,19 @@ The plugin injects `llm` in addition to `tools` and registers provider **`agape`
   `finish { kind: 'stop' }`. Replies for `local`, `cloud` and `refuse` routes are all emitted as assistant text;
   a refusal is an honest reply, not a transport error. The sidecar is request/response, so the reply arrives as one
   text delta rather than token-by-token. Usage is an approximation — `ceil(Unicode code points / 4)` for the latest
-  user text (input) and reply text (output), with `totalTokens` their sum — because the sidecar reports no token
+  user text (input) and the displayed reply text (output, including the status footer), with `totalTokens` their sum — because the sidecar reports no token
   counts; it is not billing data.
+- **Status footer:** routed replies append a compact italic footer on its own line after a blank line, e.g.
+  `*— local · ollama / gemma4:e4b · 4 memories · ¥0.00*`. Order is route, `provider / model` (or whichever
+  exists; omitted for `refuse`, which shows `refuse · cloud not called`), memory count (`reply.memory.length`,
+  recalled turns and notes; `1 memory` singular, plus `(M external)` when external-vault notes are included),
+  then cost. Cost is formatted from `reply.cost` + `reply.currency` (`CNY`/`RMB` → `¥`, `USD` → `$`, `EUR` → `€`,
+  otherwise `<amount> <CUR>`; up to 6 decimals, keeping at least 2), and the segment is omitted when cost or
+  currency is missing/invalid. The raw `reason` is never shown. Local and `refuse` replies report `0.00`; `cloud`
+  reports the amount actually settled (actual cost when supplied, otherwise the reserved estimate). The footer is
+  adapter presentation only: the sidecar persists the clean `reply.text` in Agape memory and the reply body is
+  otherwise unchanged. Missing/unknown routes (including DSH title generation) get no footer. The `agape_chat`
+  tool's metadata bracket also includes `cost: <formatted>` when present.
 - **Failures:** bridge `timeout` → `TIMEOUT`; child/transport failures → `TRANSPORT`; malformed reply →
   `INVALID_RESPONSE`; empty reply → `EMPTY_RESPONSE`; missing user text → `INVALID_REQUEST`; abort → `ABORTED`;
   sidecar-reported errors → `SERVER` with the bridge-sanitized message. Errors carry `code` and `failure` for the

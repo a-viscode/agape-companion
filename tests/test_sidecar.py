@@ -88,6 +88,7 @@ class SidecarTestBase(unittest.TestCase):
         session_cap: float = 0.05,
         day_cap: float = 0.10,
         month_cap: float = 0.50,
+        currency: str = "CNY",
     ) -> Companion:
         if cloud == "default":
             cloud = self.cloud
@@ -97,7 +98,12 @@ class SidecarTestBase(unittest.TestCase):
             "now": self.clock,
         }
         if caps:
-            kwargs.update(session_cap=session_cap, day_cap=day_cap, month_cap=month_cap)
+            kwargs.update(
+                session_cap=session_cap,
+                day_cap=day_cap,
+                month_cap=month_cap,
+                currency=currency,
+            )
         return Companion.init(self.root, **kwargs)
 
     def exchange(
@@ -268,6 +274,8 @@ class ChatTests(SidecarTestBase):
         self.assertEqual(result["route"], "local")
         self.assertEqual(result["provider"], "ollama")
         self.assertEqual(result["model"], "fake-local")
+        self.assertEqual(result["cost"], 0.0)
+        self.assertEqual(result["currency"], "CNY")
         self.assertIsNone(result["reservation_id"])
         self.assertIsInstance(result["reason"], str)
         self.assertIsInstance(result["memory"], list)
@@ -295,6 +303,8 @@ class ChatTests(SidecarTestBase):
         self.assertTrue(chat["ok"], chat)
         result = chat["result"]
         self.assertEqual(result["route"], "refuse")
+        self.assertEqual(result["cost"], 0.0)
+        self.assertEqual(result["currency"], "CNY")
         self.assertIsNone(result["provider"])
         self.assertIsNone(result["model"])
         self.assertIsNone(result["reservation_id"])
@@ -334,6 +344,8 @@ class ChatTests(SidecarTestBase):
         self.assertEqual(result["provider"], "deepseek")
         self.assertEqual(result["model"], "deepseek-chat")
         self.assertEqual(result["text"], "Cloud careful reply.")
+        self.assertEqual(result["cost"], 0.01)
+        self.assertEqual(result["currency"], "CNY")
         self.assertIsInstance(result["reservation_id"], str)
         self.assertEqual(len(self.cloud.calls), 1)
         self.assertEqual(self.local.calls, [])
@@ -344,6 +356,65 @@ class ChatTests(SidecarTestBase):
         self.assertAlmostEqual(totals["day"], 0.01)
         self.assertAlmostEqual(totals["month"], 0.01)
         self.assertAlmostEqual(spend_all["result"]["session"], 0.01)
+
+    def test_chat_cloud_reports_settled_estimate_when_actual_cost_is_absent(self) -> None:
+        companion = self.make_companion()
+        code, responses, _ = self.exchange(
+            companion,
+            [
+                {
+                    "id": "est-1",
+                    "method": "chat",
+                    "params": {
+                        "text": DEEP_TEXT,
+                        "session_id": "s-est",
+                        "estimated_cloud_cost": 0.02,
+                    },
+                },
+                {"id": "est-2", "method": "spend", "params": {"session_id": "s-est"}},
+            ],
+        )
+        self.assertEqual(code, 0)
+        chat, spend = responses
+        self.assertTrue(chat["ok"], chat)
+        self.assertEqual(chat["result"]["route"], "cloud")
+        self.assertEqual(chat["result"]["cost"], 0.02)
+        self.assertEqual(chat["result"]["currency"], "CNY")
+        self.assertAlmostEqual(spend["result"]["session"], chat["result"]["cost"])
+        self.assertEqual(spend["result"]["currency"], chat["result"]["currency"])
+
+    def test_chat_reports_configured_budget_currency(self) -> None:
+        companion = self.make_companion(currency="USD")
+        code, responses, _ = self.exchange(
+            companion,
+            [
+                {
+                    "id": "cur-1",
+                    "method": "chat",
+                    "params": {"text": "hello there, how are you?", "session_id": "s-cur"},
+                },
+                {
+                    "id": "cur-2",
+                    "method": "chat",
+                    "params": {
+                        "text": DEEP_TEXT,
+                        "session_id": "s-cur",
+                        "estimated_cloud_cost": 0.02,
+                    },
+                },
+            ],
+        )
+        self.assertEqual(code, 0)
+        local, cloud = responses
+        self.assertTrue(local["ok"], local)
+        self.assertTrue(cloud["ok"], cloud)
+        self.assertEqual(local["result"]["route"], "local")
+        self.assertEqual(local["result"]["cost"], 0.0)
+        self.assertEqual(local["result"]["currency"], "USD")
+        self.assertEqual(cloud["result"]["route"], "cloud")
+        self.assertEqual(cloud["result"]["cost"], 0.02)
+        self.assertEqual(cloud["result"]["currency"], "USD")
+        self.assertEqual(companion.budget.currency, "USD")
 
     def test_budget_denial_refuses_without_cloud_call(self) -> None:
         companion = self.make_companion(session_cap=0.01, day_cap=0.01, month_cap=0.01)
@@ -367,6 +438,8 @@ class ChatTests(SidecarTestBase):
         self.assertTrue(chat["ok"], chat)
         result = chat["result"]
         self.assertEqual(result["route"], "refuse")
+        self.assertEqual(result["cost"], 0.0)
+        self.assertEqual(result["currency"], "CNY")
         self.assertIsNone(result["provider"])
         self.assertIsNone(result["reservation_id"])
         self.assertIn("budget", result["reason"].lower())
