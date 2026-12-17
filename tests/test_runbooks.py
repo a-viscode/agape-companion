@@ -17,6 +17,7 @@ from agape_companion.runbooks import (
     MAX_WEEKLY_REVIEW_CHARS,
     RunbookError,
     load_runbook,
+    parse_weekly_review_command,
     run_weekly_review,
     validate_weekly_review,
 )
@@ -218,6 +219,29 @@ class RunbookTests(unittest.TestCase):
                 self.vault, self.provider, "notes", today=date(2026, 12, 15)
             )
         self.assertEqual(self.provider.calls, [])
+
+    def test_parse_weekly_review_command_requires_leading_exact_token(self) -> None:
+        self.assertEqual(parse_weekly_review_command("/agape-review"), "")
+        self.assertEqual(parse_weekly_review_command("  /AGAPE-REVIEW\n"), "")
+        self.assertEqual(
+            parse_weekly_review_command("/agape-review\n  Rest on Sunday.  "),
+            "Rest on Sunday.",
+        )
+        self.assertEqual(
+            parse_weekly_review_command("/agape-review Priorities\n- one\n- two"),
+            "Priorities\n- one\n- two",
+        )
+        for ordinary in (
+            "",
+            "hello",
+            "please tell me how /agape-review works",
+            "/agape-reviewer notes",
+            "/agape-review: notes",
+            "weekly review: notes",
+        ):
+            with self.subTest(ordinary=ordinary):
+                self.assertIsNone(parse_weekly_review_command(ordinary))
+        self.assertIsNone(parse_weekly_review_command(None))  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

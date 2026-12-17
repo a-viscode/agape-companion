@@ -632,6 +632,162 @@ class CompanionTests(CoreTestBase):
         self.assertAlmostEqual(companion.budget.spend("cloud-optin").session, 0.2)
 
 
+class WeeklyReviewChatTests(CoreTestBase):
+    def test_agape_review_with_inline_notes_runs_local_runbook_and_writes_plan(self) -> None:
+        self.local.text = VALID_PLAN
+        companion = self.make()
+        anchor_before = self.anchor_bytes(companion)
+        reply = companion.respond(
+            "/agape-review Rest on Sunday. Budget report pending.",
+            session_id="s-review",
+        )
+        self.assertEqual(reply.route, "local")
+        self.assertEqual(reply.provider, "ollama")
+        self.assertEqual(reply.model, "fake-model")
+        self.assertEqual(reply.cost, 0.0)
+        self.assertIsNone(reply.reservation_id)
+        self.assertEqual(reply.memory, ())
+        self.assertIn("plans/2026-12-15-weekly-review.md", reply.text)
+        self.assertIn(VALID_PLAN.strip(), reply.text)
+        plan = companion.vault.root / "plans" / "2026-12-15-weekly-review.md"
+        self.assertEqual(plan.read_text(encoding="utf-8"), VALID_PLAN)
+        self.assertEqual(len(self.local.calls), 1)
+        prompt = self.local.calls[0][0]["content"]
+        self.assertIn("Weekly Review Runbook", prompt)
+        self.assertIn("Rest on Sunday. Budget report pending.", prompt)
+        self.assertNotIn("/agape-review", prompt)
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(
+            companion.memory.recent_turns("s-review", limit=10, token_budget=10_000), []
+        )
+        self.assertEqual(self.anchor_bytes(companion), anchor_before)
+
+    def test_agape_review_alone_reviews_this_sessions_recent_user_messages(self) -> None:
+        self.local.text = VALID_PLAN
+        companion = self.make()
+        companion.remember(
+            "s-review", "user", "TOO-OLD-NOTE", timestamp=datetime(2026, 12, 8, 8, 59, tzinfo=timezone.utc)
+        )
+        companion.remember(
+            "s-review", "assistant", "ASSISTANT-WORDS", timestamp=datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
+        )
+        companion.remember(
+            "other", "user", "OTHER-SESSION-NOTE", timestamp=datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+        )
+        first = companion.remember(
+            "s-review", "user", "FIRST-WEEK-NOTE", timestamp=datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+        )
+        second = companion.remember(
+            "s-review", "user", "SECOND-WEEK-NOTE", timestamp=datetime(2026, 12, 15, 8, 30, tzinfo=timezone.utc)
+        )
+        reply = companion.respond("  /agape-review  ", session_id="s-review")
+        self.assertEqual(reply.route, "local")
+        self.assertEqual(reply.provider, "ollama")
+        self.assertEqual(reply.model, "fake-model")
+        self.assertEqual(reply.cost, 0.0)
+        self.assertEqual([hit.text for hit in reply.memory], ["FIRST-WEEK-NOTE", "SECOND-WEEK-NOTE"])
+        self.assertEqual([hit.turn.turn_id for hit in reply.memory], [first.turn_id, second.turn_id])
+        self.assertIn("plans/2026-12-15-weekly-review.md", reply.text)
+        prompt = self.local.calls[0][0]["content"]
+        self.assertIn("FIRST-WEEK-NOTE", prompt)
+        self.assertIn("SECOND-WEEK-NOTE", prompt)
+        self.assertLess(prompt.index("FIRST-WEEK-NOTE"), prompt.index("SECOND-WEEK-NOTE"))
+        self.assertIn("last 7 days", prompt)
+        for excluded in ("TOO-OLD-NOTE", "ASSISTANT-WORDS", "OTHER-SESSION-NOTE", "/agape-review"):
+            self.assertNotIn(excluded, prompt)
+        self.assertEqual(self.cloud.calls, [])
+        turns = [
+            hit.text
+            for hit in companion.memory.recent_turns("s-review", limit=20, token_budget=10_000)
+        ]
+        self.assertEqual(turns, ["TOO-OLD-NOTE", "ASSISTANT-WORDS", "FIRST-WEEK-NOTE", "SECOND-WEEK-NOTE"])
+        self.assertTrue((companion.vault.root / "plans" / "2026-12-15-weekly-review.md").is_file())
+
+    def test_agape_review_alone_without_recent_user_notes_asks_for_notes(self) -> None:
+        companion = self.make()
+        companion.remember(
+            "s-review", "assistant", "only a reply", timestamp=datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
+        )
+        companion.remember(
+            "s-review", "user", "old note", timestamp=datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+        )
+        reply = companion.respond("/agape-review", session_id="s-review")
+        self.assertEqual(reply.route, "local")
+        self.assertIsNone(reply.provider)
+        self.assertIsNone(reply.model)
+        self.assertEqual(reply.cost, 0.0)
+        self.assertEqual(reply.memory, ())
+        self.assertIn("last 7 days", reply.text)
+        self.assertIn("/agape-review", reply.text)
+        self.assertEqual(self.local.calls, [])
+        self.assertEqual(self.cloud.calls, [])
+        self.assertFalse((companion.vault.root / "plans").exists())
+
+    def test_agape_review_never_overwrites_existing_plan_and_does_not_call_model_again(self) -> None:
+        self.local.text = VALID_PLAN
+        companion = self.make()
+        first = companion.respond("/agape-review first notes", session_id="s-review")
+        self.assertEqual(first.provider, "ollama")
+        plan = companion.vault.root / "plans" / "2026-12-15-weekly-review.md"
+        before = plan.read_bytes()
+        self.assertEqual(before, VALID_PLAN.encode("utf-8"))
+        second = companion.respond("/agape-review different notes", session_id="s-review")
+        self.assertEqual(second.route, "local")
+        self.assertIsNone(second.provider)
+        self.assertIn("didn't write a weekly review", second.text)
+        self.assertIn("already exists", second.text)
+        self.assertEqual(plan.read_bytes(), before)
+        self.assertEqual(len(self.local.calls), 1)
+        self.assertEqual(self.cloud.calls, [])
+
+    def test_agape_review_invalid_local_output_is_reported_without_writing(self) -> None:
+        self.local.text = "# Weekly Review\n\n## Priorities\n- one\n"
+        companion = self.make()
+        reply = companion.respond("/agape-review some notes", session_id="s-review")
+        self.assertEqual(reply.route, "local")
+        self.assertIsNone(reply.provider)
+        self.assertEqual(reply.cost, 0.0)
+        self.assertIn("didn't write a weekly review", reply.text)
+        self.assertEqual(len(self.local.calls), 1)
+        self.assertEqual(self.cloud.calls, [])
+        self.assertFalse((companion.vault.root / "plans").exists())
+
+    def test_command_must_be_the_first_token_to_trigger_the_runbook(self) -> None:
+        companion = self.make()
+        texts = (
+            "Please explain how /agape-review works.",
+            "/agape-reviewer please run",
+            "/agape-review: this is just chat",
+        )
+        for text in texts:
+            with self.subTest(text=text):
+                reply = companion.respond(text, session_id="s-review")
+                self.assertEqual(reply.text, "Local careful reply.")
+                self.assertEqual(reply.provider, "ollama")
+                self.assertTrue(reply.reason.startswith("local rule:"))
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(len(self.local.calls), 3)
+        self.assertEqual(self.local.calls[0][-1]["content"], texts[0])
+        self.assertFalse((companion.vault.root / "plans").exists())
+
+    def test_agape_review_caps_recap_notes_and_does_not_use_cloud(self) -> None:
+        self.local.text = VALID_PLAN
+        companion = self.make()
+        companion.remember(
+            "s-review", "user", "A" * 12_000, timestamp=datetime(2026, 12, 13, 9, 0, tzinfo=timezone.utc)
+        )
+        companion.remember(
+            "s-review", "user", "B" * 12_000, timestamp=datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
+        )
+        reply = companion.respond("/agape-review", session_id="s-review")
+        self.assertEqual(len(reply.memory), 1)
+        self.assertEqual(reply.memory[0].text, "B" * 12_000)
+        prompt = self.local.calls[0][0]["content"]
+        self.assertIn("B" * 12_000, prompt)
+        self.assertNotIn("A" * 12_000, prompt)
+        self.assertEqual(self.cloud.calls, [])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

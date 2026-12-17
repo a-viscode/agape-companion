@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,13 @@ from .memory import (
 )
 from .models import RunbookResult, Turn
 from .providers import LocalOllamaProvider
-from .runbooks import run_weekly_review as execute_weekly_review
+from .runbooks import (
+    MAX_WEEKLY_REVIEW_NOTES_CHARS,
+    WEEKLY_REVIEW_LOOKBACK_DAYS,
+    RunbookError,
+    parse_weekly_review_command,
+    run_weekly_review as execute_weekly_review,
+)
 from .thalamus import RouteDecision, Thalamus
 from .vault import Vault
 
@@ -297,6 +303,9 @@ class Companion:
         """
         if not isinstance(text, str) or not text.strip():
             raise ValueError("text must be a non-empty string")
+        command_notes = parse_weekly_review_command(text)
+        if command_notes is not None:
+            return self._weekly_review_from_chat(command_notes, session_id=session_id)
         estimate = _number(estimated_cloud_cost, "estimated_cloud_cost", positive=True)
         actual = (
             None
@@ -431,4 +440,83 @@ class Companion:
         del session_id  # The runbook artifact is the note; no turns are persisted.
         return execute_weekly_review(
             self.vault, self._get_local_provider(), notes, today=day
+        )
+
+    def _weekly_review_from_chat(
+        self, inline_notes: str, *, session_id: str
+    ) -> CompanionReply:
+        """Handle ``/agape-review`` typed in Agape chat.
+
+        Notes are either the text after the command or the user's own turns from
+        this session over the last WEEKLY_REVIEW_LOOKBACK_DAYS days. The runbook
+        runs on the local provider only and writes the plan; command and plan are
+        not stored as conversation turns. Expected runbook refusals (for example
+        an existing plan for today) come back as a plain reply, not an error.
+        """
+        memory_hits: tuple[MemoryHit, ...] = ()
+        if inline_notes:
+            notes = inline_notes
+        else:
+            now = self._now()
+            if now.tzinfo is None:
+                now = now.replace(tzinfo=timezone.utc)
+            since = now.astimezone(timezone.utc) - timedelta(
+                days=WEEKLY_REVIEW_LOOKBACK_DAYS
+            )
+            turns = self.memory.user_turns_since(
+                session_id, since, max_chars=MAX_WEEKLY_REVIEW_NOTES_CHARS
+            )
+            if not turns:
+                return CompanionReply(
+                    text=(
+                        "I don't have any notes from you in this conversation over "
+                        f"the last {WEEKLY_REVIEW_LOOKBACK_DAYS} days to review yet. "
+                        "Send your notes with the command, like:\n\n"
+                        "`/agape-review priorities, open loops, next steps...`"
+                    ),
+                    route="local",
+                    provider=None,
+                    model=None,
+                    reason="weekly-review: no notes",
+                    reservation_id=None,
+                    memory=(),
+                    cost=0.0,
+                )
+            notes = (
+                f"My messages from this conversation over the last "
+                f"{WEEKLY_REVIEW_LOOKBACK_DAYS} days (oldest first):\n\n"
+                + "\n\n".join(turn.content for turn in turns)
+            )
+            memory_hits = tuple(
+                MemoryHit(
+                    kind="turn",
+                    source=f"turn:{turn.turn_id}",
+                    text=turn.content,
+                    score=0.0,
+                    turn=turn,
+                )
+                for turn in turns
+            )
+        try:
+            result = self.run_weekly_review(notes, session_id=session_id)
+        except RunbookError as exc:
+            return CompanionReply(
+                text=f"I didn't write a weekly review: {exc}",
+                route="local",
+                provider=None,
+                model=None,
+                reason="weekly-review not written",
+                reservation_id=None,
+                memory=(),
+                cost=0.0,
+            )
+        return CompanionReply(
+            text=f"Weekly review saved to `{result.path}`.\n\n{result.text}",
+            route="local",
+            provider=result.provider,
+            model=result.model,
+            reason="weekly-review runbook",
+            reservation_id=None,
+            memory=memory_hits,
+            cost=0.0,
         )

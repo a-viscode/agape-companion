@@ -140,6 +140,16 @@ Agape memory, so the footer is not stored; DSH title generation carries no route
 footer. The `agape_chat` tool's metadata bracket includes `cost: <formatted>` when present, and
 displayed usage counts the footer text.
 
+**Weekly review from chat.** In Agape conversation mode (or any `agape chat` / `agape_chat`
+message), start a message with `/agape-review` to run the weekly-review runbook without switching
+tools. `/agape-review <notes>` uses the notes you type; `/agape-review` alone uses your own messages
+from the last 7 days of that same conversation (oldest first, newest kept within 20,000 characters
+of notes) — never assistant replies or other sessions. It runs on the local provider only, writes
+`plans/YYYY-MM-DD-weekly-review.md`, and returns the plan plus its path. The command and the plan
+are not stored as memory turns. An existing plan is never overwritten; a failed or malformed local
+output writes nothing and says so. A message that merely mentions the command mid-sentence stays
+ordinary chat.
+
 ## Sidecar (JSON lines)
 
 ```text
@@ -217,6 +227,10 @@ packages. Both run from the repository root.
   notes, and configured read-only vaults.
 - The weekly-review runbook is local-only. Budget caps are enforced but are not a dynamic budget
   UI. `agape doctor` checks presence, not answer quality or latency.
+- **Weekly review from chat is the `/agape-review` command, not tool calling.** The recap uses only
+  your own messages from the last 7 days of the same conversation (up to 20,000 characters of
+  notes, newest kept); it does not read other chats or assistant replies. Put your notes after the
+  command when you want different source material.
 
 ## License
 

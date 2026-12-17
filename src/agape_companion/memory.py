@@ -503,6 +503,62 @@ class MemoryStore:
         selected.reverse()
         return selected
 
+    def user_turns_since(
+        self,
+        session_id: str,
+        since: datetime | str,
+        *,
+        max_chars: int = 20_000,
+    ) -> list[Turn]:
+        """Return one session's user-role turns since a moment, oldest first.
+
+        Only the most recent content that fits ``max_chars`` is kept; when the
+        newest turn alone is larger, its tail is used. Other roles are skipped.
+        """
+        if not isinstance(session_id, str):
+            raise TypeError("session_id must be a string")
+        if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 0:
+            raise ValueError("max_chars must be a non-negative integer")
+        cutoff = _utc_iso(since)
+        if not session_id or max_chars == 0:
+            return []
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT turn_id, session_id, role, content, created_at FROM turns "
+                "WHERE session_id = ? AND role = 'user' AND created_at >= ? "
+                "ORDER BY seq DESC",
+                (session_id, cutoff),
+            ).fetchall()
+        selected: list[Turn] = []
+        remaining = max_chars
+        for row in rows:
+            content = row["content"]
+            if len(content) > remaining:
+                if not selected and remaining > 0:
+                    content = content[-remaining:]
+                    selected.append(
+                        Turn(
+                            turn_id=row["turn_id"],
+                            session_id=row["session_id"],
+                            role=row["role"],
+                            content=content,
+                            created_at=row["created_at"],
+                        )
+                    )
+                break
+            remaining -= len(content)
+            selected.append(
+                Turn(
+                    turn_id=row["turn_id"],
+                    session_id=row["session_id"],
+                    role=row["role"],
+                    content=content,
+                    created_at=row["created_at"],
+                )
+            )
+        selected.reverse()
+        return selected
+
     def _read_own_notes(self) -> list[tuple[str, str]]:
         if self.vault_dir is None or not self.vault_dir.is_dir():
             return []

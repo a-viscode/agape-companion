@@ -485,6 +485,45 @@ class ChatTests(SidecarTestBase):
         self.assertEqual(len(local.calls), 1)
         self.assertEqual(self.cloud.calls, [])
 
+    def test_chat_agape_review_command_runs_local_runbook_and_reports_local_zero_cost(self) -> None:
+        local = FakeProvider(VALID_PLAN, provider="ollama", model="fake-local")
+        companion = self.make_companion(local=local)
+        code, responses, _ = self.exchange(
+            companion,
+            [
+                {
+                    "id": "r1",
+                    "method": "chat",
+                    "params": {
+                        "text": "/agape-review Rest on Sunday. Send the budget report Monday.",
+                        "session_id": "s-chat-review",
+                    },
+                }
+            ],
+        )
+        self.assertEqual(code, 0)
+        response = responses[0]
+        self.assertTrue(response["ok"], response)
+        result = response["result"]
+        self.assertEqual(result["route"], "local")
+        self.assertEqual(result["provider"], "ollama")
+        self.assertEqual(result["model"], "fake-local")
+        self.assertEqual(result["cost"], 0.0)
+        self.assertEqual(result["currency"], "CNY")
+        self.assertIsNone(result["reservation_id"])
+        self.assertEqual(result["reason"], "weekly-review runbook")
+        self.assertEqual(result["memory"], [])
+        self.assertIn("plans/2026-12-15-weekly-review.md", result["text"])
+        self.assertIn(VALID_PLAN.strip(), result["text"])
+        plan = companion.vault.root / "plans" / "2026-12-15-weekly-review.md"
+        self.assertEqual(plan.read_text(encoding="utf-8"), VALID_PLAN)
+        self.assertEqual(len(local.calls), 1)
+        self.assertIn("Rest on Sunday.", local.calls[0][0]["content"])
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(
+            companion.memory.recent_turns("s-chat-review", limit=10, token_budget=10_000), []
+        )
+
 
 class RobustnessTests(SidecarTestBase):
     def test_invalid_json_and_envelopes(self) -> None:

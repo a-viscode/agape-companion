@@ -38,7 +38,9 @@ const TITLE_OBJECT_PREFIX = 'Update the session title from this JSON object:'
 const DEFAULT_TITLE = 'Agape conversation'
 const MODEL_DESCRIPTION =
   'Agape conversation mode: Agape anchor, memory and Thalamus routing own the reply; '
-  + 'local Reflex or budgeted cloud is chosen by the sidecar. No DSH tool calling in this mode.'
+  + 'local Reflex or budgeted cloud is chosen by the sidecar. Start a message with /agape-review '
+  + '(notes after it, or alone for this conversation\'s last 7 days of your messages) to run the '
+  + 'local weekly-review runbook. No DSH tool calling in this mode.'
 const PROVIDER_MODEL = Object.freeze({
   provider: PROVIDER_ID,
   id: MODEL_ID,

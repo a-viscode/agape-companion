@@ -13,6 +13,9 @@ from .vault import Vault, VaultError
 
 RUNBOOK_NAMES = ("weekly-review",)
 MAX_WEEKLY_REVIEW_CHARS = 32 * 1024
+WEEKLY_REVIEW_COMMAND = "/agape-review"
+WEEKLY_REVIEW_LOOKBACK_DAYS = 7
+MAX_WEEKLY_REVIEW_NOTES_CHARS = 20_000
 _WEEKLY_TITLE = "# Weekly Review"
 _WEEKLY_SECTIONS = ("Priorities", "Open loops", "Next actions")
 _BULLET_RE = re.compile(r"^[ \t]*[-*][ \t]+\S")
@@ -21,6 +24,24 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 class RunbookError(RuntimeError):
     """The runbook could not be loaded, validated, or safely written."""
+
+
+def parse_weekly_review_command(text: str) -> str | None:
+    """Return notes after a leading /agape-review command ("" when none).
+
+    Returns None when the text is ordinary chat. The command must be the first
+    token, so a message that merely mentions it stays a normal turn.
+    """
+    if not isinstance(text, str):
+        return None
+    stripped = text.lstrip()
+    command = WEEKLY_REVIEW_COMMAND
+    if stripped[: len(command)].casefold() != command:
+        return None
+    rest = stripped[len(command):]
+    if rest and not rest[0].isspace():
+        return None
+    return rest.strip()
 
 
 @dataclass(frozen=True, slots=True)

@@ -206,6 +206,13 @@ unready; recall simply skips it until it is available.
   - `runbooks/weekly-review.md` — the weekly-review runbook.
 - `agape weekly-review` writes its plan to `plans/YYYY-MM-DD-weekly-review.md` inside the vault and
   refuses to overwrite an existing plan.
+- **Weekly review from chat.** In `agape chat`, an `agape_chat` message, or Agape conversation mode,
+  a message starting with `/agape-review` runs that same runbook without leaving chat:
+  `/agape-review <notes>` uses the notes you type; `/agape-review` alone reviews your own messages
+  from the last 7 days of the same conversation (oldest first, newest kept within 20,000 characters
+  of notes; assistant replies and other sessions are not used). It is local-only, never overwrites
+  an existing plan, does not store the command or plan as turns, and reports a failed or malformed
+  local result without writing anything.
 - The CLI accepts `--vault-dir` on every vault-using command. In DSH plugin config, use `root`
   (data) and `vaultDir` (own vault).
 - **Two-seat read-only access.** Agape writes only its own vault. Every CLI command that builds
@@ -402,6 +409,7 @@ reference sections cannot crowd out direct conversational memory.
 | Plugin sidecar fails to start | `agape doctor` with the same root/vault; is `python` the interpreter that can import `agape_companion`? | Install the package into that interpreter or keep the repo layout for default `repoSrc`; use `init: true` once for a fresh vault, then set it back to `false`. |
 | Cloud reply is a refusal / not configured | `DEEPSEEK_API_KEY` in the DSH process environment and all three caps set | Set the key and all three caps; without them local routing still works. |
 | Weekly review writes nothing | Is Ollama reachable and the model pulled? Is the plan for that date already present? | Fix the local stack; existing plans are never overwritten — choose another date or path. |
+| Weekly review from chat asks for notes | `/agape-review` alone only reads your own messages from the last 7 days of this conversation | Put notes after the command: `/agape-review <notes>`. |
 
 ## 12. Verify a checkout
 

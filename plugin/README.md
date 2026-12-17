@@ -58,6 +58,13 @@ The plugin injects `llm` in addition to `tools` and registers provider **`agape`
 - **Limitation — no DSH tool calling in this mode:** the sidecar does not implement tool calling, so this model
   always ends with `stop` and ignores `tools`/`toolHistory`. DSH tools remain usable through the five `agape_*`
   tools when another model is selected. This DSH build's `LlmModelInfo` has no tools-capability flag.
+- **Weekly review from chat:** a message whose first token is `/agape-review` is handled by the sidecar's `chat`
+  route. Notes after the command are used directly; `/agape-review` alone reviews the user's own messages from the
+  last 7 days of the same conversation (up to 20,000 characters, oldest first; assistant replies and other sessions
+  are excluded). It calls the local provider only, writes `plans/YYYY-MM-DD-weekly-review.md` (never overwriting)
+  and returns the plan and path as a normal `local` reply with zero cost. The command and plan are not persisted as
+  turns. `reply.memory` carries the user turns used as recap notes (empty for inline notes), so the status footer
+  counts them. A message that mentions `/agape-review` later in the text stays ordinary chat.
 
 ## Config
 

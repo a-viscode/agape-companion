@@ -884,6 +884,44 @@ class MemoryStoreTests(unittest.TestCase):
         self.assertIsInstance(note_hit.score, float)
         self.assertGreater(note_hit.score, 0)
 
+    def test_user_turns_since_filters_role_session_and_time_oldest_first(self) -> None:
+        store = self.store()
+        store.append_turn("s", "user", "too old", timestamp="2026-12-08T08:59:59+00:00")
+        store.append_turn("other", "user", "other session", timestamp="2026-12-14T10:00:00+00:00")
+        store.append_turn("s", "assistant", "assistant words", timestamp="2026-12-14T11:00:00+00:00")
+        store.append_turn("s", "user", "first note", timestamp="2026-12-10T09:00:00+00:00")
+        store.append_turn("s", "user", "second note", timestamp="2026-12-15T08:30:00+00:00")
+        turns = store.user_turns_since(
+            "s", datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc), max_chars=100
+        )
+        self.assertEqual([turn.content for turn in turns], ["first note", "second note"])
+        self.assertEqual([turn.role for turn in turns], ["user", "user"])
+        self.assertEqual([turn.session_id for turn in turns], ["s", "s"])
+        self.assertEqual(turns[0].created_at, "2026-12-10T09:00:00.000000+00:00")
+        self.assertEqual(store.user_turns_since("s", "2026-12-15T08:30:00+00:00", max_chars=100)[0].content, "second note")
+        self.assertEqual(store.user_turns_since("s", "2026-12-15T08:30:00.000001+00:00", max_chars=100), [])
+        self.assertEqual(store.user_turns_since("missing", datetime(2026, 12, 1, tzinfo=timezone.utc)), [])
+        self.assertEqual(store.user_turns_since("s", datetime(2026, 12, 1, tzinfo=timezone.utc), max_chars=0), [])
+
+    def test_user_turns_since_keeps_newest_content_within_char_cap(self) -> None:
+        store = self.store()
+        store.append_turn("s", "user", "older note")
+        store.append_turn("s", "user", "newest note")
+        since = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        both = store.user_turns_since("s", since, max_chars=len("older note") + len("newest note"))
+        self.assertEqual([turn.content for turn in both], ["older note", "newest note"])
+        newest_only = store.user_turns_since("s", since, max_chars=20)
+        self.assertEqual([turn.content for turn in newest_only], ["newest note"])
+        tail = store.user_turns_since("s", since, max_chars=5)
+        self.assertEqual([turn.content for turn in tail], [" note"])
+        self.assertEqual([turn.content for turn in store.user_turns_since("s", since, max_chars=len("newest note"))], ["newest note"])
+        with self.assertRaises(ValueError):
+            store.user_turns_since("s", since, max_chars=-1)
+        with self.assertRaises(TypeError):
+            store.user_turns_since(None, since)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            store.user_turns_since("s", "not-a-timestamp")
+
 
 if __name__ == "__main__":
     unittest.main()

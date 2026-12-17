@@ -720,7 +720,10 @@ export function registerTools(ctx, { cfg, bridge }) {
       'Send a message to Agape Companion and get its reply. Local Reflex via Ollama is used by default; '
       + 'cloud escalation happens only when routing selects it and the configured budget allows it. '
       + 'Check reply.route: "local" or "cloud" is an answer; "refuse" means nothing was sent to the cloud '
-      + 'and reply.text is a refusal — relay that honestly. reply.memory lists recalled passages used as context.',
+      + 'and reply.text is a refusal — relay that honestly. reply.memory lists recalled passages used as context. '
+      + 'A text whose first token is /agape-review runs the local weekly-review runbook instead of chatting: '
+      + 'notes after the command are used directly, or alone it reviews the user\'s own messages from the last '
+      + '7 days of that session; it writes plans/YYYY-MM-DD-weekly-review.md and never overwrites an existing plan.',
     parameters: PARAMETERS.chat,
     output: { schema: CHAT_OUTPUT, render: renderChat },
     execute: (args) => executeChat(cfg, bridge, args),
