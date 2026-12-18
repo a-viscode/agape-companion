@@ -722,8 +722,8 @@ export function registerTools(ctx, { cfg, bridge }) {
       + 'Check reply.route: "local" or "cloud" is an answer; "refuse" means nothing was sent to the cloud '
       + 'and reply.text is a refusal — relay that honestly. reply.memory lists recalled passages used as context. '
       + 'A text whose first token is /agape-review runs the local weekly-review runbook instead of chatting: '
-      + 'notes after the command are used directly, or alone it reviews the user\'s own messages from the last '
-      + '7 days of that session; it writes plans/YYYY-MM-DD-weekly-review.md and never overwrites an existing plan.',
+      + 'notes after the command are used directly, or alone it reviews the user\'s own messages across your recent '
+      + 'conversations from the last 7 days; it writes plans/YYYY-MM-DD-weekly-review.md and never overwrites an existing plan.',
     parameters: PARAMETERS.chat,
     output: { schema: CHAT_OUTPUT, render: renderChat },
     execute: (args) => executeChat(cfg, bridge, args),

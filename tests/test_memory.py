@@ -922,6 +922,43 @@ class MemoryStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.user_turns_since("s", "not-a-timestamp")
 
+    def test_all_user_turns_since_merges_sessions_with_filters_and_char_cap(self) -> None:
+        store = self.store()
+        store.append_turn("s1", "user", "too old", timestamp="2026-12-08T08:59:59+00:00")
+        store.append_turn("s2", "assistant", "assistant words", timestamp="2026-12-14T11:00:00+00:00")
+        store.append_turn("s2", "user", "earlier session note", timestamp="2026-12-10T09:00:00+00:00")
+        store.append_turn("s1", "user", "tie earlier", timestamp="2026-12-14T10:00:00+00:00")
+        store.append_turn("s2", "user", "tie later", timestamp="2026-12-14T10:00:00+00:00")
+        store.append_turn("s1", "user", "newest note", timestamp="2026-12-15T08:30:00+00:00")
+        since = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
+        turns = store.all_user_turns_since(since, max_chars=200)
+        self.assertEqual(
+            [turn.content for turn in turns],
+            ["earlier session note", "tie earlier", "tie later", "newest note"],
+        )
+        self.assertEqual([turn.session_id for turn in turns], ["s2", "s1", "s2", "s1"])
+        self.assertEqual([turn.role for turn in turns], ["user"] * 4)
+        self.assertEqual(
+            [turn.content for turn in store.all_user_turns_since("2026-12-15T08:30:00+00:00")],
+            ["newest note"],
+        )
+        self.assertEqual(store.all_user_turns_since("2026-12-15T08:30:00.000001+00:00"), [])
+        both = store.all_user_turns_since(
+            since, max_chars=len("tie later") + len("newest note")
+        )
+        self.assertEqual([turn.content for turn in both], ["tie later", "newest note"])
+        self.assertEqual(
+            [turn.content for turn in store.all_user_turns_since(since, max_chars=5)],
+            [" note"],
+        )
+        self.assertEqual(store.all_user_turns_since(since, max_chars=0), [])
+        with self.assertRaises(ValueError):
+            store.all_user_turns_since(since, max_chars=-1)
+        with self.assertRaises(ValueError):
+            store.all_user_turns_since(since, max_chars=True)
+        with self.assertRaises(ValueError):
+            store.all_user_turns_since("not-a-timestamp")
+
 
 if __name__ == "__main__":
     unittest.main()

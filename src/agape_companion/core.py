@@ -447,8 +447,8 @@ class Companion:
     ) -> CompanionReply:
         """Handle ``/agape-review`` typed in Agape chat.
 
-        Notes are either the text after the command or the user's own turns from
-        this session over the last WEEKLY_REVIEW_LOOKBACK_DAYS days. The runbook
+        Notes are either the text after the command or the user's own turns
+        across recent conversations over the last WEEKLY_REVIEW_LOOKBACK_DAYS days. The runbook
         runs on the local provider only and writes the plan; command and plan are
         not stored as conversation turns. Expected runbook refusals (for example
         an existing plan for today) come back as a plain reply, not an error.
@@ -463,14 +463,14 @@ class Companion:
             since = now.astimezone(timezone.utc) - timedelta(
                 days=WEEKLY_REVIEW_LOOKBACK_DAYS
             )
-            turns = self.memory.user_turns_since(
-                session_id, since, max_chars=MAX_WEEKLY_REVIEW_NOTES_CHARS
+            turns = self.memory.all_user_turns_since(
+                since, max_chars=MAX_WEEKLY_REVIEW_NOTES_CHARS
             )
             if not turns:
                 return CompanionReply(
                     text=(
-                        "I don't have any notes from you in this conversation over "
-                        f"the last {WEEKLY_REVIEW_LOOKBACK_DAYS} days to review yet. "
+                        "I don't have any notes from you across your recent conversations "
+                        f"over the last {WEEKLY_REVIEW_LOOKBACK_DAYS} days to review yet. "
                         "Send your notes with the command, like:\n\n"
                         "`/agape-review priorities, open loops, next steps...`"
                     ),
@@ -483,7 +483,7 @@ class Companion:
                     cost=0.0,
                 )
             notes = (
-                f"My messages from this conversation over the last "
+                f"My messages across my recent conversations over the last "
                 f"{WEEKLY_REVIEW_LOOKBACK_DAYS} days (oldest first):\n\n"
                 + "\n\n".join(turn.content for turn in turns)
             )

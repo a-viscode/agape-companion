@@ -662,7 +662,7 @@ class WeeklyReviewChatTests(CoreTestBase):
         )
         self.assertEqual(self.anchor_bytes(companion), anchor_before)
 
-    def test_agape_review_alone_reviews_this_sessions_recent_user_messages(self) -> None:
+    def test_agape_review_alone_reviews_recent_user_messages_across_sessions(self) -> None:
         self.local.text = VALID_PLAN
         companion = self.make()
         companion.remember(
@@ -671,7 +671,7 @@ class WeeklyReviewChatTests(CoreTestBase):
         companion.remember(
             "s-review", "assistant", "ASSISTANT-WORDS", timestamp=datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
         )
-        companion.remember(
+        other = companion.remember(
             "other", "user", "OTHER-SESSION-NOTE", timestamp=datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
         )
         first = companion.remember(
@@ -685,15 +685,26 @@ class WeeklyReviewChatTests(CoreTestBase):
         self.assertEqual(reply.provider, "ollama")
         self.assertEqual(reply.model, "fake-model")
         self.assertEqual(reply.cost, 0.0)
-        self.assertEqual([hit.text for hit in reply.memory], ["FIRST-WEEK-NOTE", "SECOND-WEEK-NOTE"])
-        self.assertEqual([hit.turn.turn_id for hit in reply.memory], [first.turn_id, second.turn_id])
+        self.assertEqual(
+            [hit.text for hit in reply.memory],
+            ["FIRST-WEEK-NOTE", "OTHER-SESSION-NOTE", "SECOND-WEEK-NOTE"],
+        )
+        self.assertEqual(
+            [hit.turn.turn_id for hit in reply.memory],
+            [first.turn_id, other.turn_id, second.turn_id],
+        )
         self.assertIn("plans/2026-12-15-weekly-review.md", reply.text)
         prompt = self.local.calls[0][0]["content"]
         self.assertIn("FIRST-WEEK-NOTE", prompt)
+        self.assertIn("OTHER-SESSION-NOTE", prompt)
         self.assertIn("SECOND-WEEK-NOTE", prompt)
         self.assertLess(prompt.index("FIRST-WEEK-NOTE"), prompt.index("SECOND-WEEK-NOTE"))
+        self.assertLess(prompt.index("FIRST-WEEK-NOTE"), prompt.index("OTHER-SESSION-NOTE"))
+        self.assertLess(prompt.index("OTHER-SESSION-NOTE"), prompt.index("SECOND-WEEK-NOTE"))
+        self.assertIn("across my recent conversations", prompt)
+        self.assertNotIn("this conversation", prompt)
         self.assertIn("last 7 days", prompt)
-        for excluded in ("TOO-OLD-NOTE", "ASSISTANT-WORDS", "OTHER-SESSION-NOTE", "/agape-review"):
+        for excluded in ("TOO-OLD-NOTE", "ASSISTANT-WORDS", "/agape-review"):
             self.assertNotIn(excluded, prompt)
         self.assertEqual(self.cloud.calls, [])
         turns = [
@@ -718,6 +729,8 @@ class WeeklyReviewChatTests(CoreTestBase):
         self.assertEqual(reply.cost, 0.0)
         self.assertEqual(reply.memory, ())
         self.assertIn("last 7 days", reply.text)
+        self.assertIn("across your recent conversations", reply.text)
+        self.assertNotIn("this conversation", reply.text)
         self.assertIn("/agape-review", reply.text)
         self.assertEqual(self.local.calls, [])
         self.assertEqual(self.cloud.calls, [])

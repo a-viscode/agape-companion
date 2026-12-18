@@ -517,18 +517,46 @@ class MemoryStore:
         """
         if not isinstance(session_id, str):
             raise TypeError("session_id must be a string")
+        return self._user_turns_since(session_id, since, max_chars=max_chars)
+
+    def all_user_turns_since(
+        self,
+        since: datetime | str,
+        *,
+        max_chars: int = 20_000,
+    ) -> list[Turn]:
+        """Return user-role turns across all sessions since a moment, oldest first.
+
+        Turns are ordered by ``created_at``, with ``seq`` breaking equal-timestamp
+        ties. Only the most recent content that fits ``max_chars`` is kept; when
+        the newest turn alone is larger, its tail is used. Other roles are skipped.
+        """
+        return self._user_turns_since(None, since, max_chars=max_chars)
+
+    def _user_turns_since(
+        self,
+        session_id: str | None,
+        since: datetime | str,
+        *,
+        max_chars: int,
+    ) -> list[Turn]:
         if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 0:
             raise ValueError("max_chars must be a non-negative integer")
         cutoff = _utc_iso(since)
-        if not session_id or max_chars == 0:
+        if session_id == "" or max_chars == 0:
             return []
+        query = (
+            "SELECT turn_id, session_id, role, content, created_at FROM turns "
+            "WHERE role = 'user' AND created_at >= ?"
+        )
+        params: list[object] = [cutoff]
+        if session_id is None:
+            query += " ORDER BY created_at DESC, seq DESC"
+        else:
+            query += " AND session_id = ? ORDER BY seq DESC"
+            params.append(session_id)
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT turn_id, session_id, role, content, created_at FROM turns "
-                "WHERE session_id = ? AND role = 'user' AND created_at >= ? "
-                "ORDER BY seq DESC",
-                (session_id, cutoff),
-            ).fetchall()
+            rows = db.execute(query, params).fetchall()
         selected: list[Turn] = []
         remaining = max_chars
         for row in rows:
