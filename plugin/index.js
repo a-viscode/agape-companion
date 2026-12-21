@@ -536,6 +536,10 @@ const STATUS_OUTPUT = {
             month: NULLABLE_NUMBER,
             currency: NULLABLE_STRING,
             configured: { type: 'boolean' },
+            session_cap: NULLABLE_NUMBER,
+            day_cap: NULLABLE_NUMBER,
+            month_cap: NULLABLE_NUMBER,
+            cloud_ready: { type: 'boolean' },
           },
         },
       },
@@ -689,10 +693,17 @@ export function renderStatus(_args, value) {
   }
   const ping = value.status.ping ?? {}
   const spend = value.status.spend ?? {}
-  const budget = spend.configured === true
-    ? `configured (${spend.currency ?? '?'}; session ${spend.session ?? '?'} / day ${spend.day ?? '?'} / month ${spend.month ?? '?'})`
-    : 'not configured'
-  return textBlocks(`Connected to ${ping.name ?? 'agape-companion'} ${ping.version ?? ''} · cloud budget: ${budget}`)
+  const currency = typeof spend.currency === 'string' && spend.currency.length > 0 ? spend.currency : null
+  const unit = currency === 'CNY' ? '¥' : (currency ? `${currency} ` : '')
+  const money = (amount) => (typeof amount === 'number' && Number.isFinite(amount) ? `${unit}${amount}` : 'not set')
+  const availability = spend.cloud_ready === true && spend.configured === true
+    ? 'cloud ready'
+    : `local-only — cloud not configured: ${spend.configured === true ? 'missing API key' : 'caps not set'}`
+  return textBlocks(
+    `Connected to ${ping.name ?? 'agape-companion'} ${ping.version ?? ''} · ${availability}`
+    + ` · spent session ${money(spend.session)} / day ${money(spend.day)} / month ${money(spend.month)}`
+    + ` · caps session ${money(spend.session_cap)} / day ${money(spend.day_cap)} / month ${money(spend.month_cap)}`,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -763,7 +774,8 @@ export function registerTools(ctx, { cfg, bridge }) {
     name: 'agape_status',
     description:
       'Check the Agape Companion sidecar connection and cloud budget status: ping info plus '
-      + 'configured/currency and session, day and month spend totals. Makes no model call.',
+      + 'cloud readiness (cloud ready, or local-only because the API key is missing or budget caps are not set), '
+      + 'currency, session, day and month spend totals, and session, day and month caps. Makes no model call.',
     parameters: PARAMETERS.status,
     output: { schema: STATUS_OUTPUT, render: renderStatus },
     execute: (args) => executeStatus(cfg, bridge, args),

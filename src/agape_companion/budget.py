@@ -169,6 +169,18 @@ class BudgetGuard:
         finally:
             connection.close()
 
+    @property
+    def session_cap(self) -> Decimal | None:
+        return self._session_cap
+
+    @property
+    def day_cap(self) -> Decimal | None:
+        return self._day_cap
+
+    @property
+    def month_cap(self) -> Decimal | None:
+        return self._month_cap
+
     def __repr__(self) -> str:
         return (
             f"BudgetGuard(path={str(self.path)!r}, session_cap={self._session_cap}, "

@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,20 @@ class BudgetGuardTests(unittest.TestCase):
         self.assertEqual(guard.currency, "CNY")
         self.assertEqual(guard.spend("s1", now=NOW), SpendTotals(session=0.0, day=0.0, month=0.0))
         self.assertIn("BudgetGuard", repr(guard))
+
+    def test_caps_are_exposed_read_only(self) -> None:
+        guard = self.guard()
+        self.assertEqual(
+            (guard.session_cap, guard.day_cap, guard.month_cap),
+            (Decimal("1.0"), Decimal("2.0"), Decimal("5.0")),
+        )
+        with self.assertRaises(AttributeError):
+            guard.session_cap = Decimal("9")  # type: ignore[misc]
+        unlimited = self.guard(session_cap=None, day_cap=None, month_cap=None)
+        self.assertEqual(
+            (unlimited.session_cap, unlimited.day_cap, unlimited.month_cap),
+            (None, None, None),
+        )
 
     def test_explicit_caps_are_required(self) -> None:
         with self.assertRaises(TypeError):

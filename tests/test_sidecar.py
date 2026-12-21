@@ -314,7 +314,17 @@ class ChatTests(SidecarTestBase):
         self.assertEqual(self.local.calls, [])
         self.assertEqual(
             spend_response["result"],
-            {"session": None, "day": None, "month": None, "currency": None, "configured": False},
+            {
+                "session": None,
+                "day": None,
+                "month": None,
+                "currency": None,
+                "configured": False,
+                "session_cap": None,
+                "day_cap": None,
+                "month_cap": None,
+                "cloud_ready": True,
+            },
         )
 
     def test_chat_cloud_success_with_caps_settles_spend(self) -> None:
@@ -922,6 +932,87 @@ class RobustnessTests(SidecarTestBase):
 
 
 class WiringTests(SidecarTestBase):
+    def test_spend_reports_caps_readiness_and_never_the_key(self) -> None:
+        Companion.init(self.root)
+        caps_argv = [
+            "--root",
+            str(self.root),
+            "--session-cap",
+            "0.05",
+            "--day-cap",
+            "0.10",
+            "--month-cap",
+            "0.50",
+        ]
+
+        ready_key = "sk-fake-status-key-ready"
+        code, raw_out, raw_err = self.run_main(
+            caps_argv,
+            [{"id": "s1", "method": "spend"}],
+            env={"DEEPSEEK_API_KEY": ready_key},
+            local_factory=lambda: self.local,
+            cloud_factory=lambda key: self.cloud,
+        )
+        self.assertEqual(code, 0, raw_err)
+        ready = json.loads(raw_out.splitlines()[0])["result"]
+        self.assertEqual(
+            ready,
+            {
+                "session": 0.0,
+                "day": 0.0,
+                "month": 0.0,
+                "currency": "CNY",
+                "configured": True,
+                "session_cap": 0.05,
+                "day_cap": 0.1,
+                "month_cap": 0.5,
+                "cloud_ready": True,
+            },
+        )
+        self.assertNotIn(ready_key, raw_out + raw_err)
+
+        code, raw_out, raw_err = self.run_main(
+            caps_argv,
+            [{"id": "s2", "method": "spend"}],
+            env={},
+            local_factory=lambda: self.local,
+            cloud_factory=lambda key: self.cloud,
+        )
+        self.assertEqual(code, 0, raw_err)
+        missing_key = json.loads(raw_out.splitlines()[0])["result"]
+        self.assertEqual(missing_key["configured"], True)
+        self.assertIs(missing_key["cloud_ready"], False)
+        self.assertEqual(
+            (missing_key["session_cap"], missing_key["day_cap"], missing_key["month_cap"]),
+            (0.05, 0.1, 0.5),
+        )
+
+        no_caps_key = "sk-fake-status-key-no-caps"
+        code, raw_out, raw_err = self.run_main(
+            ["--root", str(self.root)],
+            [{"id": "s3", "method": "spend"}],
+            env={"DEEPSEEK_API_KEY": no_caps_key},
+            local_factory=lambda: self.local,
+            cloud_factory=lambda key: self.cloud,
+        )
+        self.assertEqual(code, 0, raw_err)
+        no_caps = json.loads(raw_out.splitlines()[0])["result"]
+        self.assertEqual(
+            no_caps,
+            {
+                "session": None,
+                "day": None,
+                "month": None,
+                "currency": None,
+                "configured": False,
+                "session_cap": None,
+                "day_cap": None,
+                "month_cap": None,
+                "cloud_ready": False,
+            },
+        )
+        self.assertNotIn(no_caps_key, raw_out + raw_err)
+
     def test_cloud_wiring_requires_key_and_all_caps(self) -> None:
         Companion.init(self.root)  # empty vault, no budget; main reopens this install
         requested_keys: list[str] = []

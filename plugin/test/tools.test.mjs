@@ -454,7 +454,10 @@ test('agape_weekly_review forwards notes and valid today only', async () => {
 test('agape_status combines ping and spend, caps timeouts and renders budget state', async () => {
   const { tools, bridge } = setupTools((method) => {
     if (method === 'ping') return { ok: true, name: 'agape-companion', version: '0.1.0' }
-    return { session: 0.1, day: 0.2, month: 0.3, currency: 'CNY', configured: true }
+    return {
+      session: 0.1, day: 0.2, month: 0.3, currency: 'CNY', configured: true,
+      session_cap: 0.05, day_cap: 0.1, month_cap: 0.5, cloud_ready: true,
+    }
   })
   const status = tools.get('agape_status')
   const result = await status.execute({})
@@ -466,7 +469,10 @@ test('agape_status combines ping and spend, caps timeouts and renders budget sta
   assert.equal(bridge.calls[1].options.timeoutMs, 15000)
   const rendered = status.output.render({}, result)[0].text
   assert.match(rendered, /Connected to agape-companion 0\.1\.0/)
-  assert.match(rendered, /configured \(CNY; session 0\.1 \/ day 0\.2 \/ month 0\.3\)/)
+  assert.equal(
+    rendered,
+    'Connected to agape-companion 0.1.0 · cloud ready · spent session ¥0.1 / day ¥0.2 / month ¥0.3 · caps session ¥0.05 / day ¥0.1 / month ¥0.5',
+  )
 
   const unconfigured = setupTools((method) => {
     if (method === 'ping') return { ok: true, name: 'agape-companion', version: '0.1.0' }
@@ -483,6 +489,42 @@ test('agape_status combines ping and spend, caps timeouts and renders budget sta
   const failed = await failing.tools.get('agape_status').execute({})
   assert.deepEqual(failed, { ok: false, code: 'budget_error', error: 'budget is unavailable' })
   assert.match(failing.tools.get('agape_status').output.render({}, failed)[0].text, /agape_status failed \[budget_error\]: budget is unavailable/)
+})
+
+test('agape_status renders cloud ready, missing key and caps-not-set states plainly', () => {
+  const ping = { ok: true, name: 'agape-companion', version: '0.1.0' }
+  const status = (spend) => ({ ok: true, status: { ping, spend } })
+  const cases = [
+    {
+      name: 'ready',
+      spend: {
+        session: 0, day: 0, month: 0, currency: 'CNY', configured: true,
+        session_cap: 0.05, day_cap: 0.10, month_cap: 0.50, cloud_ready: true,
+      },
+      expected: 'Connected to agape-companion 0.1.0 · cloud ready · spent session ¥0 / day ¥0 / month ¥0 · caps session ¥0.05 / day ¥0.1 / month ¥0.5',
+    },
+    {
+      name: 'missing key',
+      spend: {
+        session: 0, day: 0, month: 0, currency: 'CNY', configured: true,
+        session_cap: 0.05, day_cap: 0.10, month_cap: 0.50, cloud_ready: false,
+      },
+      expected: 'Connected to agape-companion 0.1.0 · local-only — cloud not configured: missing API key · spent session ¥0 / day ¥0 / month ¥0 · caps session ¥0.05 / day ¥0.1 / month ¥0.5',
+    },
+    {
+      name: 'caps not set',
+      spend: {
+        session: null, day: null, month: null, currency: null, configured: false,
+        session_cap: null, day_cap: null, month_cap: null, cloud_ready: false,
+      },
+      expected: 'Connected to agape-companion 0.1.0 · local-only — cloud not configured: caps not set · spent session not set / day not set / month not set · caps session not set / day not set / month not set',
+    },
+  ]
+  for (const { spend, expected } of cases) {
+    const { tools } = setupTools((method) => (method === 'ping' ? ping : spend))
+    const rendered = tools.get('agape_status').output.render({}, status(spend))[0].text
+    assert.equal(rendered, expected)
+  }
 })
 
 // ---------------------------------------------------------------------------

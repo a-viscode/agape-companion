@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import __version__
-from .budget import BudgetError
+from .budget import BudgetError, _as_float
 from .core import Companion, CompanionError
 from .memory import MemoryHit
 from .models import RunbookResult, SourceRef, Turn
@@ -401,6 +401,7 @@ class Sidecar:
         if session_id is not None and (not isinstance(session_id, str) or not session_id.strip()):
             raise _invalid_params("parameter 'session_id' must be a non-empty string or null")
         budget = getattr(self.companion, "budget", None)
+        cloud_ready = getattr(self.companion, "cloud_provider", None) is not None
         if budget is None:
             return {
                 "session": None,
@@ -408,6 +409,10 @@ class Sidecar:
                 "month": None,
                 "currency": None,
                 "configured": False,
+                "session_cap": None,
+                "day_cap": None,
+                "month_cap": None,
+                "cloud_ready": cloud_ready,
             }
         totals = budget.spend(session_id=session_id)
         return {
@@ -416,6 +421,10 @@ class Sidecar:
             "month": totals.month,
             "currency": getattr(budget, "currency", None),
             "configured": True,
+            "session_cap": _as_float(getattr(budget, "session_cap", None)),
+            "day_cap": _as_float(getattr(budget, "day_cap", None)),
+            "month_cap": _as_float(getattr(budget, "month_cap", None)),
+            "cloud_ready": cloud_ready,
         }
 
     # -- serving ------------------------------------------------------------
