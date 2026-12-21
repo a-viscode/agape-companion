@@ -9,7 +9,7 @@ long-lived child process and exposes five tools to DSH sessions:
 | `agape_recall` | `recall` | Search companion memory; ranked hits with provenance. |
 | `agape_remember` | `remember` | Store one turn (`role`, `content`, optional `session_id`). |
 | `agape_weekly_review` | `weekly_review` | Local-only runbook that writes a dated plan into the companion vault. |
-| `agape_status` | `ping` + `spend` | Verify the sidecar connection and read cloud-budget spend totals. |
+| `agape_status` | `ping` + `spend` | Check the sidecar connection, cloud readiness, budget caps and spend totals. |
 
 No JavaScript filesystem writes, network calls, or shell commands. All child spawning uses
 `node:child_process.spawn(python, args, { cwd, env, stdio, windowsHide: true })` with an argv array and no shell option.
